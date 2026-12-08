@@ -1,0 +1,214 @@
+import { after, before, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import app from '../server/app.js';
+import Expense from '../server/models/Expense.js';
+
+let mongod;
+
+before(async () => {
+  mongod = await MongoMemoryServer.create();
+  process.env.MONGODB_URI = mongod.getUri();
+});
+
+beforeEach(async () => {
+  if (mongoose.connection.readyState === 1) {
+    await Expense.deleteMany({});
+  }
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  if (mongod) {
+    await mongod.stop();
+  }
+});
+
+describe('Wedding Expense Manager API & MongoDB Integration', () => {
+  it('returns empty dashboard metrics when no expenses exist', async () => {
+    const res = await request(app).get('/api/dashboard');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, {
+      totalAmount: 0,
+      totalPaid: 0,
+      totalDue: 0,
+      paymentPercentage: 0,
+      duePercentage: 0,
+      vendorCount: 0,
+    });
+  });
+
+  it('creates an expense in the expenses collection and calculates due automatically', async () => {
+    const payload = {
+      purchase: 'Grand Ballroom Venue',
+      date: '2026-12-08',
+      mobile: '9876543210',
+      amount: 50000,
+      advance: 20000,
+      whosePaid: 'Father',
+      note: 'Wedding venue booking',
+    };
+
+    const res = await request(app).post('/api/expenses').send(payload);
+    assert.equal(res.status, 201);
+    assert.equal(res.body.expense.purchase, 'Grand Ballroom Venue');
+    assert.equal(res.body.expense.amount, 50000);
+    assert.equal(res.body.expense.advance, 20000);
+    assert.equal(res.body.expense.due, 30000);
+
+    const dbRecord = await Expense.findById(res.body.expense._id).lean();
+    assert.ok(dbRecord);
+    assert.equal(dbRecord.due, 30000);
+    assert.equal(Expense.collection.collectionName, 'expenses');
+  });
+
+  it('rejects invalid input (advance > amount, non-positive amount, invalid mobile)', async () => {
+    const exceedRes = await request(app).post('/api/expenses').send({
+      purchase: 'Catering',
+      date: '2026-12-10',
+      mobile: '9876543210',
+      amount: 10000,
+      advance: 15000,
+      whosePaid: 'Brother',
+      note: '',
+    });
+    assert.equal(exceedRes.status, 400);
+    assert.match(exceedRes.body.message, /Advance cannot exceed Amount/i);
+
+    const zeroAmountRes = await request(app).post('/api/expenses').send({
+      purchase: 'Catering',
+      date: '2026-12-10',
+      mobile: '9876543210',
+      amount: 0,
+      advance: 0,
+      whosePaid: 'Brother',
+    });
+    assert.equal(zeroAmountRes.status, 400);
+
+    const badMobileRes = await request(app).post('/api/expenses').send({
+      purchase: 'Catering',
+      date: '2026-12-10',
+      mobile: '123',
+      amount: 5000,
+      advance: 1000,
+      whosePaid: 'Brother',
+    });
+    assert.equal(badMobileRes.status, 400);
+  });
+
+  it('updates an existing expense and recalculates due and dashboard summary', async () => {
+    const created = await request(app).post('/api/expenses').send({
+      purchase: 'D.J.',
+      date: '2026-11-29',
+      mobile: '8306659509',
+      amount: 6900,
+      advance: 1000,
+      whosePaid: 'Abhishek',
+      note: 'Garba night',
+    });
+
+    const id = created.body.expense._id;
+    const updated = await request(app).put(`/api/expenses/${id}`).send({
+      purchase: 'D.J. & Sound',
+      date: '2026-11-29',
+      mobile: '8306659509',
+      amount: 8000,
+      advance: 8000,
+      whosePaid: 'Abhishek',
+      note: 'Full settled',
+    });
+
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.expense.purchase, 'D.J. & Sound');
+    assert.equal(updated.body.expense.due, 0);
+
+    const dash = await request(app).get('/api/dashboard');
+    assert.equal(dash.status, 200);
+    assert.equal(dash.body.totalAmount, 8000);
+    assert.equal(dash.body.totalPaid, 8000);
+    assert.equal(dash.body.totalDue, 0);
+    assert.equal(dash.body.paymentPercentage, 100);
+    assert.equal(dash.body.duePercentage, 0);
+    assert.equal(dash.body.vendorCount, 1);
+  });
+
+  it('deletes an expense and removes it from database and dashboard totals', async () => {
+    const created = await request(app).post('/api/expenses').send({
+      purchase: 'Band Party',
+      date: '2027-01-26',
+      mobile: '9558501493',
+      amount: 13000,
+      advance: 2500,
+      whosePaid: 'Papa',
+      note: 'Sanjay Bhai',
+    });
+
+    const id = created.body.expense._id;
+    const delRes = await request(app).delete(`/api/expenses/${id}`);
+    assert.equal(delRes.status, 200);
+
+    const listRes = await request(app).get('/api/expenses');
+    assert.equal(listRes.body.expenses.length, 0);
+
+    const dashRes = await request(app).get('/api/dashboard');
+    assert.equal(dashRes.body.totalAmount, 0);
+    assert.equal(dashRes.body.vendorCount, 0);
+  });
+
+  it('supports search by purchase name, Balance Due filter, Settled filter, and accurate dashboard math', async () => {
+    await request(app).post('/api/expenses').send({
+      purchase: 'D.J.',
+      date: '2026-11-29',
+      mobile: '8306659509',
+      amount: 6900,
+      advance: 1000,
+      whosePaid: 'Abhishek',
+      note: 'Night for garba',
+    });
+
+    await request(app).post('/api/expenses').send({
+      purchase: 'Band Party',
+      date: '2027-01-26',
+      mobile: '9558501493',
+      amount: 13000,
+      advance: 2500,
+      whosePaid: 'Papa',
+      note: 'Sanjay Bhai',
+    });
+
+    await request(app).post('/api/expenses').send({
+      purchase: 'Florist Decor',
+      date: '2026-12-15',
+      mobile: '9876501234',
+      amount: 10100,
+      advance: 10100,
+      whosePaid: 'Mother',
+      note: 'Stage flowers',
+    });
+
+    // Dashboard totals: 6900 + 13000 + 10100 = 30000; paid = 1000 + 2500 + 10100 = 13600; due = 16400
+    const dash = await request(app).get('/api/dashboard');
+    assert.equal(dash.body.totalAmount, 30000);
+    assert.equal(dash.body.totalPaid, 13600);
+    assert.equal(dash.body.totalDue, 16400);
+    assert.equal(dash.body.paymentPercentage, 45.3);
+    assert.equal(dash.body.duePercentage, 54.7);
+    assert.equal(dash.body.vendorCount, 3);
+
+    // Search
+    const searchRes = await request(app).get('/api/expenses?search=band');
+    assert.equal(searchRes.body.expenses.length, 1);
+    assert.equal(searchRes.body.expenses[0].purchase, 'Band Party');
+
+    // Balance Due filter
+    const dueRes = await request(app).get('/api/expenses?filter=due');
+    assert.equal(dueRes.body.expenses.length, 2);
+
+    // Settled filter
+    const settledRes = await request(app).get('/api/expenses?filter=settled');
+    assert.equal(settledRes.body.expenses.length, 1);
+    assert.equal(settledRes.body.expenses[0].purchase, 'Florist Decor');
+  });
+});
