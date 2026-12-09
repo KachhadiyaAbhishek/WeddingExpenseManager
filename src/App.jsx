@@ -142,7 +142,7 @@ export default function App() {
               WEDDING BUDGET &amp; VENDOR LEDGER
             </p>
             <h1 className="mt-1 font-display text-[22px] sm:text-[34px] leading-tight font-bold text-[#261F20]">
-              Wedding Expense Manager
+              VivahBook
             </h1>
           </div>
 

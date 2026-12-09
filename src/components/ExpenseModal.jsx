@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Calendar, Check, FileText, Phone, X } from 'lucide-react';
+import { Calendar, Check, CreditCard, FileText, Phone, X } from 'lucide-react';
+import DatePickerField from './DatePickerField';
+import PaymentMethodSelect from './PaymentMethodSelect';
+
+const PAYMENT_METHODS = ['UPI', 'Cash', 'Bank Transfer', 'Other'];
 
 const EMPTY_FORM = {
   purchase: '',
@@ -8,6 +12,7 @@ const EMPTY_FORM = {
   amount: '',
   advance: '',
   whosePaid: '',
+  paymentMethod: 'UPI',
   note: '',
 };
 
@@ -30,14 +35,27 @@ export default function ExpenseModal({
       setForm({
         purchase: editingExpense.purchase ?? '',
         date: editingExpense.date ?? '',
-        mobile: editingExpense.mobile ?? '',
+        mobile:
+          editingExpense.mobile &&
+          editingExpense.mobile !== '-' &&
+          editingExpense.mobile !== '—'
+            ? editingExpense.mobile
+            : '',
         amount:
           editingExpense.amount !== undefined ? String(editingExpense.amount) : '',
         advance:
           editingExpense.advance !== undefined
             ? String(editingExpense.advance)
             : '0',
-        whosePaid: editingExpense.whosePaid ?? '',
+        whosePaid:
+          editingExpense.whosePaid &&
+          editingExpense.whosePaid !== '-' &&
+          editingExpense.whosePaid !== '—'
+            ? editingExpense.whosePaid
+            : '',
+        paymentMethod: PAYMENT_METHODS.includes(editingExpense.paymentMethod)
+          ? editingExpense.paymentMethod
+          : 'UPI',
         note: editingExpense.note ?? '',
       });
     } else {
@@ -69,7 +87,6 @@ export default function ExpenseModal({
     const purchase = form.purchase.trim();
     const date = form.date.trim();
     const mobile = form.mobile.trim();
-    const whosePaid = form.whosePaid.trim();
     const amountNum = Number(form.amount);
     const advanceNum = form.advance === '' ? 0 : Number(form.advance);
 
@@ -77,14 +94,15 @@ export default function ExpenseModal({
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return 'Please select a valid Date.';
     }
-    if (!mobile) return 'Mobile number is required.';
-    const mobileDigits = mobile.replace(/\D/g, '');
-    if (
-      !/^[0-9+\-\s()]{7,15}$/.test(mobile) ||
-      mobileDigits.length < 7 ||
-      mobileDigits.length > 15
-    ) {
-      return 'Please enter a valid mobile number (7 to 15 digits).';
+    if (mobile && mobile !== '-' && mobile !== '—') {
+      const mobileDigits = mobile.replace(/\D/g, '');
+      if (
+        !/^[0-9+\-\s()]{7,15}$/.test(mobile) ||
+        mobileDigits.length < 7 ||
+        mobileDigits.length > 15
+      ) {
+        return 'Please enter a valid mobile number (7 to 15 digits).';
+      }
     }
     if (form.amount === '' || !Number.isFinite(amountNum) || amountNum <= 0) {
       return 'Amount must be a valid positive number.';
@@ -95,7 +113,9 @@ export default function ExpenseModal({
     if (advanceNum > amountNum) {
       return 'Advance cannot exceed Amount.';
     }
-    if (!whosePaid) return 'Whose Paid is required.';
+    if (!PAYMENT_METHODS.includes(form.paymentMethod)) {
+      return 'Please select a valid Payment Method.';
+    }
 
     return null;
   }
@@ -115,10 +135,11 @@ export default function ExpenseModal({
       await onSave({
         purchase: form.purchase.trim(),
         date: form.date.trim(),
-        mobile: form.mobile.trim(),
+        mobile: form.mobile.trim() || '-',
         amount: Number(form.amount),
         advance: form.advance === '' ? 0 : Number(form.advance),
-        whosePaid: form.whosePaid.trim(),
+        whosePaid: form.whosePaid.trim() || '-',
+        paymentMethod: form.paymentMethod,
         note: form.note.trim(),
       });
     } catch (err) {
@@ -129,7 +150,7 @@ export default function ExpenseModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="expense-modal-title"
@@ -138,14 +159,14 @@ export default function ExpenseModal({
       }}
     >
       <div
-        className="w-full max-w-[500px] max-h-[92vh] overflow-y-auto bg-white rounded-2xl shadow-xl border border-[#EDE7DD]"
+        className="w-full max-w-[430px] sm:max-w-[500px] my-auto bg-white rounded-2xl shadow-xl border border-[#EDE7DD]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 sm:px-7 py-5 border-b border-[#F0ECE4]">
+        <div className="flex items-center justify-between px-4 sm:px-7 py-3.5 sm:py-5 border-b border-[#F0ECE4]">
           <h2
             id="expense-modal-title"
-            className="font-display text-[22px] sm:text-2xl font-bold text-[#261F20]"
+            className="font-display text-lg sm:text-2xl font-bold text-[#261F20]"
           >
             {editingExpense ? 'Edit Wedding Expense' : 'Add Wedding Expense'}
           </h2>
@@ -154,19 +175,19 @@ export default function ExpenseModal({
             onClick={onClose}
             disabled={submitting}
             aria-label="Close modal"
-            className="p-1.5 rounded-lg text-[#5C524B] hover:text-[#261F20] hover:bg-[#F4EFE4] transition-colors cursor-pointer disabled:opacity-50"
+            className="p-1 sm:p-1.5 rounded-lg text-[#5C524B] hover:text-[#261F20] hover:bg-[#F4EFE4] transition-colors cursor-pointer disabled:opacity-50"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
         </div>
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} noValidate>
-          <div className="px-6 sm:px-7 py-5 space-y-4">
+          <div className="px-4 sm:px-7 py-3.5 sm:py-5 space-y-3 sm:space-y-4">
             {error && (
               <div
                 role="alert"
-                className="rounded-xl border border-[#F2C6C4] bg-[#FDF2F2] px-3.5 py-2.5 text-sm text-[#B83B35]"
+                className="rounded-xl border border-[#F2C6C4] bg-[#FDF2F2] px-3 py-2 text-xs sm:text-sm text-[#B83B35]"
               >
                 {error}
               </div>
@@ -176,7 +197,7 @@ export default function ExpenseModal({
             <div>
               <label
                 htmlFor="expense-purchase"
-                className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1.5"
+                className="block text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1 sm:mb-1.5"
               >
                 PURCHASE / VENDOR
               </label>
@@ -187,36 +208,36 @@ export default function ExpenseModal({
                 onChange={handleChange('purchase')}
                 placeholder="e.g. Grand Ballroom Venue"
                 required
-                className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3.5 py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
+                className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3 sm:px-3.5 py-2 sm:py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
               />
             </div>
 
             {/* 2 & 3. Date + Mobile */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
               <div>
                 <label
                   htmlFor="expense-date"
-                  className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1.5"
+                  className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1 sm:mb-1.5"
                 >
-                  <Calendar className="w-3.5 h-3.5 text-[#5C524B]" />
+                  <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#5C524B]" />
                   <span>DATE</span>
                 </label>
-                <input
+                <DatePickerField
                   id="expense-date"
-                  type="date"
                   value={form.date}
-                  onChange={handleChange('date')}
-                  required
-                  className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3.5 py-2.5 text-sm text-[#261F20] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
+                  onChange={(newDate) => {
+                    setForm((prev) => ({ ...prev, date: newDate }));
+                    if (error) setError('');
+                  }}
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="expense-mobile"
-                  className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1.5"
+                  className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1 sm:mb-1.5"
                 >
-                  <Phone className="w-3.5 h-3.5 text-[#5C524B]" />
+                  <Phone className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#5C524B]" />
                   <span>MOBILE</span>
                 </label>
                 <input
@@ -225,18 +246,17 @@ export default function ExpenseModal({
                   value={form.mobile}
                   onChange={handleChange('mobile')}
                   placeholder="555-0101"
-                  required
-                  className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3.5 py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
+                  className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3 sm:px-3.5 py-2 sm:py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
                 />
               </div>
             </div>
 
             {/* 4 & 5. Amount + Advance */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
               <div>
                 <label
                   htmlFor="expense-amount"
-                  className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1.5"
+                  className="block text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1 sm:mb-1.5"
                 >
                   AMOUNT
                 </label>
@@ -248,14 +268,14 @@ export default function ExpenseModal({
                   value={form.amount}
                   onChange={handleChange('amount')}
                   required
-                  className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3.5 py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
+                  className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3 sm:px-3.5 py-2 sm:py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="expense-advance"
-                  className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1.5"
+                  className="block text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1 sm:mb-1.5"
                 >
                   ADVANCE
                 </label>
@@ -266,64 +286,83 @@ export default function ExpenseModal({
                   step="any"
                   value={form.advance}
                   onChange={handleChange('advance')}
-                  className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3.5 py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
+                  className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3 sm:px-3.5 py-2 sm:py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
                 />
               </div>
             </div>
 
-            {/* 6. Whose Paid */}
-            <div>
-              <label
-                htmlFor="expense-whose-paid"
-                className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1.5"
-              >
-                WHOSE PAID
-              </label>
-              <input
-                id="expense-whose-paid"
-                type="text"
-                value={form.whosePaid}
-                onChange={handleChange('whosePaid')}
-                placeholder="e.g. Father, Brother"
-                required
-                className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3.5 py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
-              />
+            {/* 6 & 7. Whose Paid + Payment Method */}
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
+              <div>
+                <label
+                  htmlFor="expense-whose-paid"
+                  className="block text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1 sm:mb-1.5"
+                >
+                  WHOSE PAID
+                </label>
+                <input
+                  id="expense-whose-paid"
+                  type="text"
+                  value={form.whosePaid}
+                  onChange={handleChange('whosePaid')}
+                  placeholder="e.g. Father"
+                  className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3 sm:px-3.5 py-2 sm:py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="expense-payment-method"
+                  className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1 sm:mb-1.5"
+                >
+                  <CreditCard className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#5C524B]" />
+                  <span>PAYMENT METHOD</span>
+                </label>
+                <PaymentMethodSelect
+                  id="expense-payment-method"
+                  value={form.paymentMethod}
+                  onChange={(newMethod) => {
+                    setForm((prev) => ({ ...prev, paymentMethod: newMethod }));
+                    if (error) setError('');
+                  }}
+                />
+              </div>
             </div>
 
-            {/* 7. Note */}
+            {/* 8. Note */}
             <div>
               <label
                 htmlFor="expense-note"
-                className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1.5"
+                className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#4A4340] mb-1 sm:mb-1.5"
               >
-                <FileText className="w-3.5 h-3.5 text-[#5C524B]" />
+                <FileText className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#5C524B]" />
                 <span>NOTE</span>
               </label>
               <textarea
                 id="expense-note"
-                rows={3}
+                rows={2}
                 value={form.note}
                 onChange={handleChange('note')}
                 placeholder="Details, deliverables, or fitting dates..."
-                className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3.5 py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15 resize-none"
+                className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3 sm:px-3.5 py-2 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15 resize-none"
               />
             </div>
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-end gap-4 px-6 sm:px-7 py-4 border-t border-[#F0ECE4]">
+          <div className="flex items-center justify-end gap-3 sm:gap-4 px-4 sm:px-7 py-3 sm:py-4 border-t border-[#F0ECE4]">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="px-4 py-2 text-sm font-medium text-[#261F20] hover:text-[#6E2135] transition-colors cursor-pointer disabled:opacity-50"
+              className="px-3.5 sm:px-4 py-1.5 sm:py-2 text-sm font-medium text-[#261F20] hover:text-[#6E2135] transition-colors cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#822940] hover:bg-[#6E2135] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 sm:gap-2 rounded-xl bg-[#822940] hover:bg-[#6E2135] px-4 sm:px-5 py-2 sm:py-2.5 text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer disabled:opacity-60"
             >
               <Check className="w-4 h-4" strokeWidth={2.25} />
               <span>{submitting ? 'Saving...' : 'Save'}</span>

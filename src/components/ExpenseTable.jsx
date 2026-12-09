@@ -14,7 +14,7 @@ export default function ExpenseTable({
       className="bg-white border border-[#EDE7DD] rounded-2xl shadow-[0_1px_3px_rgba(38,31,32,0.04)] overflow-hidden"
     >
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[920px] text-left border-collapse">
+        <table className="w-full min-w-[1040px] text-left border-collapse">
           <thead>
             <tr className="bg-[#F6F2E9] border-b border-[#ECE6DA] text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5C524B]">
               <th className="py-3.5 pl-4 sm:pl-6 pr-3 whitespace-nowrap">DATE</th>
@@ -24,6 +24,7 @@ export default function ExpenseTable({
               <th className="py-3.5 px-3 text-right whitespace-nowrap">ADVANCE</th>
               <th className="py-3.5 px-3 text-right whitespace-nowrap">DUE</th>
               <th className="py-3.5 px-4 whitespace-nowrap">WHOSE PAID</th>
+              <th className="py-3.5 px-3 whitespace-nowrap">PAYMENT METHOD</th>
               <th className="py-3.5 px-3 whitespace-nowrap">NOTE</th>
               <th className="py-3.5 pl-3 pr-4 sm:pr-6 text-right whitespace-nowrap">ACTIONS</th>
             </tr>
@@ -32,13 +33,13 @@ export default function ExpenseTable({
           <tbody className="divide-y divide-[#F2EEE6] text-sm">
             {loading ? (
               <tr>
-                <td colSpan={9} className="py-12 text-center text-[#736B68]">
+                <td colSpan={10} className="py-12 text-center text-[#736B68]">
                   Loading expenses...
                 </td>
               </tr>
             ) : expenses.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-12 text-center text-[#736B68]">
+                <td colSpan={10} className="py-12 text-center text-[#736B68]">
                   {hasFilters
                     ? 'No expenses match your search or selected filter.'
                     : 'No wedding expenses recorded yet. Click "+ Add Expense" to get started.'}
@@ -79,7 +80,12 @@ export default function ExpenseTable({
                       </span>
                     </td>
                     <td className="py-4 px-4 text-[13px] text-[#4A4340] whitespace-nowrap">
-                      {expense.whosePaid}
+                      {expense.whosePaid || '-'}
+                    </td>
+                    <td className="py-4 px-3 text-[13px] whitespace-nowrap">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#F4EFE4] text-[#5C524B]">
+                        {expense.paymentMethod || '—'}
+                      </span>
                     </td>
                     <td className="py-4 px-3 text-[13px] text-[#6A615E] max-w-[260px]">
                       <span className="line-clamp-2" title={expense.note || ''}>

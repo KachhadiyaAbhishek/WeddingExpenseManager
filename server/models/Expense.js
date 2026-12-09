@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 
+export const PAYMENT_METHODS = ['UPI', 'Cash', 'Bank Transfer', 'Other'];
+
 const expenseSchema = new mongoose.Schema(
   {
     purchase: {
@@ -16,10 +18,11 @@ const expenseSchema = new mongoose.Schema(
     },
     mobile: {
       type: String,
-      required: [true, 'Mobile number is required'],
+      default: '-',
       trim: true,
       validate: {
         validator(value) {
+          if (!value || value === '-' || value === '—') return true;
           if (!/^[0-9+\-\s()]{7,15}$/.test(value)) return false;
           const digits = value.replace(/\D/g, '');
           return digits.length >= 7 && digits.length <= 15;
@@ -61,9 +64,17 @@ const expenseSchema = new mongoose.Schema(
     },
     whosePaid: {
       type: String,
-      required: [true, 'Whose Paid is required'],
+      default: '-',
       trim: true,
       maxlength: [100, 'Whose Paid cannot exceed 100 characters'],
+    },
+    paymentMethod: {
+      type: String,
+      enum: {
+        values: PAYMENT_METHODS,
+        message: 'Payment Method must be UPI, Cash, Bank Transfer, or Other',
+      },
+      default: 'UPI',
     },
     note: {
       type: String,
@@ -79,6 +90,16 @@ const expenseSchema = new mongoose.Schema(
 );
 
 expenseSchema.pre('validate', function calculateDue(next) {
+  if (!this.mobile || !this.mobile.trim()) {
+    this.mobile = '-';
+  }
+  if (!this.whosePaid || !this.whosePaid.trim()) {
+    this.whosePaid = '-';
+  }
+  if (!this.paymentMethod || !String(this.paymentMethod).trim()) {
+    this.paymentMethod = 'UPI';
+  }
+
   const amountNum = Number(this.amount);
   const advanceNum =
     this.advance === undefined || this.advance === null || this.advance === ''

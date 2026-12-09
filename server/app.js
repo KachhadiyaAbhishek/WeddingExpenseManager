@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { connectDB } from './db.js';
-import Expense from './models/Expense.js';
+import Expense, { PAYMENT_METHODS } from './models/Expense.js';
 
 const app = express();
 
@@ -16,9 +16,15 @@ function escapeRegex(value) {
 function parseExpensePayload(body) {
   const purchase = typeof body.purchase === 'string' ? body.purchase.trim() : '';
   const date = typeof body.date === 'string' ? body.date.trim() : '';
-  const mobile = typeof body.mobile === 'string' ? body.mobile.trim() : '';
-  const whosePaid = typeof body.whosePaid === 'string' ? body.whosePaid.trim() : '';
+  const rawMobile = typeof body.mobile === 'string' ? body.mobile.trim() : '';
+  const rawWhosePaid = typeof body.whosePaid === 'string' ? body.whosePaid.trim() : '';
+  const rawPaymentMethod =
+    typeof body.paymentMethod === 'string' ? body.paymentMethod.trim() : '';
   const note = typeof body.note === 'string' ? body.note.trim() : '';
+
+  const mobile = rawMobile || '-';
+  const whosePaid = rawWhosePaid || '-';
+  const paymentMethod = rawPaymentMethod || 'UPI';
 
   const amount =
     body.amount === '' || body.amount === null || body.amount === undefined
@@ -30,19 +36,17 @@ function parseExpensePayload(body) {
       ? 0
       : Number(body.advance);
 
-  return { purchase, date, mobile, amount, advance, whosePaid, note };
+  return { purchase, date, mobile, amount, advance, whosePaid, paymentMethod, note };
 }
 
-function validateExpenseInput({ purchase, date, mobile, amount, advance, whosePaid }) {
+function validateExpenseInput({ purchase, date, mobile, amount, advance, paymentMethod }) {
   const errors = [];
 
   if (!purchase) errors.push('Purchase / Vendor Name is required.');
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     errors.push('A valid Date is required.');
   }
-  if (!mobile) {
-    errors.push('Mobile number is required.');
-  } else {
+  if (mobile && mobile !== '-' && mobile !== '—') {
     const digits = mobile.replace(/\D/g, '');
     if (!/^[0-9+\-\s()]{7,15}$/.test(mobile) || digits.length < 7 || digits.length > 15) {
       errors.push('Mobile number must contain 7 to 15 digits.');
@@ -56,8 +60,9 @@ function validateExpenseInput({ purchase, date, mobile, amount, advance, whosePa
   } else if (Number.isFinite(amount) && advance > amount) {
     errors.push('Advance cannot exceed Amount.');
   }
-  if (!whosePaid) errors.push('Whose Paid is required.');
-
+  if (!PAYMENT_METHODS.includes(paymentMethod)) {
+    errors.push('Payment Method must be UPI, Cash, Bank Transfer, or Other.');
+  }
   return errors;
 }
 
@@ -199,6 +204,7 @@ app.put('/api/expenses/:id', async (req, res, next) => {
     existing.advance = payload.advance;
     existing.due = Math.max(0, Number((payload.amount - payload.advance).toFixed(2)));
     existing.whosePaid = payload.whosePaid;
+    existing.paymentMethod = payload.paymentMethod;
     existing.note = payload.note;
 
     await existing.save();

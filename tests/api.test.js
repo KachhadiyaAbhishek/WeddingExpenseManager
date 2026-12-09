@@ -48,6 +48,7 @@ describe('Wedding Expense Manager API & MongoDB Integration', () => {
       amount: 50000,
       advance: 20000,
       whosePaid: 'Father',
+      paymentMethod: 'Bank Transfer',
       note: 'Wedding venue booking',
     };
 
@@ -57,11 +58,40 @@ describe('Wedding Expense Manager API & MongoDB Integration', () => {
     assert.equal(res.body.expense.amount, 50000);
     assert.equal(res.body.expense.advance, 20000);
     assert.equal(res.body.expense.due, 30000);
+    assert.equal(res.body.expense.paymentMethod, 'Bank Transfer');
 
     const dbRecord = await Expense.findById(res.body.expense._id).lean();
     assert.ok(dbRecord);
     assert.equal(dbRecord.due, 30000);
+    assert.equal(dbRecord.paymentMethod, 'Bank Transfer');
     assert.equal(Expense.collection.collectionName, 'expenses');
+  });
+
+  it('defaults empty mobile and whosePaid to "-" and validates paymentMethod', async () => {
+    const res = await request(app).post('/api/expenses').send({
+      purchase: 'Mehendi Artist',
+      date: '2026-12-12',
+      mobile: '',
+      amount: 15000,
+      advance: 5000,
+      whosePaid: '',
+      paymentMethod: 'Cash',
+    });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.body.expense.mobile, '-');
+    assert.equal(res.body.expense.whosePaid, '-');
+    assert.equal(res.body.expense.paymentMethod, 'Cash');
+    assert.equal(res.body.expense.due, 10000);
+
+    const invalidMethodRes = await request(app).post('/api/expenses').send({
+      purchase: 'Mehendi Artist',
+      date: '2026-12-12',
+      amount: 15000,
+      advance: 5000,
+      paymentMethod: 'Crypto',
+    });
+    assert.equal(invalidMethodRes.status, 400);
   });
 
   it('rejects invalid input (advance > amount, non-positive amount, invalid mobile)', async () => {
@@ -117,12 +147,14 @@ describe('Wedding Expense Manager API & MongoDB Integration', () => {
       amount: 8000,
       advance: 8000,
       whosePaid: 'Abhishek',
+      paymentMethod: 'Other',
       note: 'Full settled',
     });
 
     assert.equal(updated.status, 200);
     assert.equal(updated.body.expense.purchase, 'D.J. & Sound');
     assert.equal(updated.body.expense.due, 0);
+    assert.equal(updated.body.expense.paymentMethod, 'Other');
 
     const dash = await request(app).get('/api/dashboard');
     assert.equal(dash.status, 200);
