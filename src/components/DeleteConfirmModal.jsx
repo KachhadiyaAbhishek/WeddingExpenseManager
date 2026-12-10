@@ -1,16 +1,19 @@
 import { X } from 'lucide-react';
 
 export default function DeleteConfirmModal({
-  expense,
+  isOpen,
+  title = 'Delete Expense',
+  itemName,
+  description,
   deleting,
   onCancel,
   onConfirm,
 }) {
-  if (!expense) return null;
+  if (!isOpen) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="delete-modal-title"
@@ -27,7 +30,7 @@ export default function DeleteConfirmModal({
             id="delete-modal-title"
             className="font-display text-xl font-bold text-[#261F20]"
           >
-            Delete Expense
+            {title}
           </h2>
           <button
             type="button"
@@ -41,11 +44,15 @@ export default function DeleteConfirmModal({
         </div>
 
         <div className="px-6 py-5 text-sm text-[#4A4340]">
-          Are you sure you want to delete{' '}
-          <span className="font-semibold text-[#261F20]">
-            {expense.purchase}
-          </span>
-          ? This action cannot be undone.
+          {description ? (
+            description
+          ) : (
+            <>
+              Are you sure you want to delete{' '}
+              <span className="font-semibold text-[#261F20]">{itemName}</span>?
+              This action cannot be undone.
+            </>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-[#F0ECE4]">

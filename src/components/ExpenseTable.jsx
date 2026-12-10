@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from 'lucide-react';
+import { Pencil, PlusCircle, Trash2 } from 'lucide-react';
 import { formatAmount, formatDate } from '../utils/formatters';
 
 export default function ExpenseTable({
@@ -6,6 +6,8 @@ export default function ExpenseTable({
   loading,
   onEdit,
   onDelete,
+  onAddTransaction,
+  onShowTransactions,
   hasFilters,
 }) {
   return (
@@ -14,7 +16,7 @@ export default function ExpenseTable({
       className="bg-white border border-[#EDE7DD] rounded-2xl shadow-[0_1px_3px_rgba(38,31,32,0.04)] overflow-hidden"
     >
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1040px] text-left border-collapse">
+        <table className="w-full min-w-[1140px] text-left border-collapse">
           <thead>
             <tr className="bg-[#F6F2E9] border-b border-[#ECE6DA] text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5C524B]">
               <th className="py-3.5 pl-4 sm:pl-6 pr-3 whitespace-nowrap">DATE</th>
@@ -26,6 +28,7 @@ export default function ExpenseTable({
               <th className="py-3.5 px-4 whitespace-nowrap">WHOSE PAID</th>
               <th className="py-3.5 px-3 whitespace-nowrap">PAYMENT METHOD</th>
               <th className="py-3.5 px-3 whitespace-nowrap">NOTE</th>
+              <th className="py-3.5 px-3 text-center whitespace-nowrap">TRANSACTION</th>
               <th className="py-3.5 pl-3 pr-4 sm:pr-6 text-right whitespace-nowrap">ACTIONS</th>
             </tr>
           </thead>
@@ -33,13 +36,13 @@ export default function ExpenseTable({
           <tbody className="divide-y divide-[#F2EEE6] text-sm">
             {loading ? (
               <tr>
-                <td colSpan={10} className="py-12 text-center text-[#736B68]">
+                <td colSpan={11} className="py-12 text-center text-[#736B68]">
                   Loading expenses...
                 </td>
               </tr>
             ) : expenses.length === 0 ? (
               <tr>
-                <td colSpan={10} className="py-12 text-center text-[#736B68]">
+                <td colSpan={11} className="py-12 text-center text-[#736B68]">
                   {hasFilters
                     ? 'No expenses match your search or selected filter.'
                     : 'No wedding expenses recorded yet. Click "+ Add Expense" to get started.'}
@@ -48,6 +51,7 @@ export default function ExpenseTable({
             ) : (
               expenses.map((expense) => {
                 const isSettled = Number(expense.due) === 0;
+                const txCount = Number(expense.transactionCount || 0);
                 return (
                   <tr
                     key={expense._id}
@@ -92,8 +96,40 @@ export default function ExpenseTable({
                         {expense.note || '—'}
                       </span>
                     </td>
+                    <td className="py-4 px-3 text-center whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => onShowTransactions(expense)}
+                        title="View transaction history"
+                        className={`inline-flex items-center justify-center px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                          txCount > 0
+                            ? 'bg-[#FAF3F5] text-[#822940] border border-[#EBD5DC] hover:bg-[#822940] hover:text-white'
+                            : 'bg-[#F4EFE4] text-[#6A615E] hover:bg-[#E8E2D8] hover:text-[#261F20]'
+                        }`}
+                      >
+                        {txCount > 0 ? `+${txCount} Show` : '0 Show'}
+                      </button>
+                    </td>
                     <td className="py-4 pl-3 pr-4 sm:pr-6 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-2">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onAddTransaction(expense)}
+                          disabled={isSettled}
+                          title={
+                            isSettled
+                              ? 'Expense is already settled'
+                              : 'Add transaction'
+                          }
+                          aria-label={`Add transaction for ${expense.purchase}`}
+                          className={`p-1.5 rounded-md transition-colors ${
+                            isSettled
+                              ? 'text-[#C5BEB9] cursor-not-allowed'
+                              : 'text-[#822940] hover:text-[#6E2135] hover:bg-[#FAF3F5] cursor-pointer'
+                          }`}
+                        >
+                          <PlusCircle className="w-4 h-4" strokeWidth={1.85} />
+                        </button>
                         <button
                           type="button"
                           onClick={() => onEdit(expense)}

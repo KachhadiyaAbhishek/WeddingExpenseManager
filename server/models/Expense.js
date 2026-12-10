@@ -62,6 +62,11 @@ const expenseSchema = new mongoose.Schema(
       required: true,
       min: [0, 'Due cannot be negative'],
     },
+    paymentStatus: {
+      type: String,
+      enum: ['Unpaid', 'Partial', 'Settled'],
+      default: 'Unpaid',
+    },
     whosePaid: {
       type: String,
       default: '-',
@@ -112,8 +117,16 @@ expenseSchema.pre('validate', function calculateDue(next) {
 
   if (Number.isFinite(amountNum) && Number.isFinite(advanceNum)) {
     this.due = Math.max(0, Number((amountNum - advanceNum).toFixed(2)));
+    if (this.due === 0 && amountNum > 0) {
+      this.paymentStatus = 'Settled';
+    } else if (advanceNum > 0) {
+      this.paymentStatus = 'Partial';
+    } else {
+      this.paymentStatus = 'Unpaid';
+    }
   } else {
     this.due = 0;
+    this.paymentStatus = 'Unpaid';
   }
 
   next();

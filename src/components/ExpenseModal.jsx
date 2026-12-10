@@ -285,9 +285,19 @@ export default function ExpenseModal({
                   min="0"
                   step="any"
                   value={form.advance}
+                  readOnly={Number(editingExpense?.transactionCount || 0) > 1}
                   onChange={handleChange('advance')}
-                  className="w-full rounded-xl border border-[#E2DDD5] bg-white px-3 sm:px-3.5 py-2 sm:py-2.5 text-sm text-[#261F20] placeholder:text-[#A39B96] focus:outline-none focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15"
+                  className={`w-full rounded-xl border px-3 sm:px-3.5 py-2 sm:py-2.5 text-sm focus:outline-none ${
+                    Number(editingExpense?.transactionCount || 0) > 1
+                      ? 'border-[#E8E2D8] bg-[#FAF8F4] text-[#6A615E] cursor-not-allowed'
+                      : 'border-[#E2DDD5] bg-white text-[#261F20] placeholder:text-[#A39B96] focus:border-[#822940] focus:ring-2 focus:ring-[#822940]/15'
+                  }`}
                 />
+                {Number(editingExpense?.transactionCount || 0) > 1 && (
+                  <p className="mt-1 text-[10px] text-[#736B68]">
+                    Synced from {editingExpense.transactionCount} transactions
+                  </p>
+                )}
               </div>
             </div>
 

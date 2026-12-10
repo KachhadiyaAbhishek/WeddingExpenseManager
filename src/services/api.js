@@ -49,3 +49,34 @@ export function deleteExpense(id) {
     method: 'DELETE',
   });
 }
+
+export function fetchExpenseTransactions(expenseId) {
+  return request(`/api/expenses/${expenseId}/transactions`);
+}
+
+export function addExpenseTransaction(expenseId, payload) {
+  return request(`/api/expenses/${expenseId}/transactions`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function settleExpenseFullPayment(expenseId, payload = {}) {
+  return request(`/api/expenses/${expenseId}/settle`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTransaction(transactionId, payload) {
+  return request(`/api/transactions/${transactionId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteTransaction(transactionId) {
+  return request(`/api/transactions/${transactionId}`, {
+    method: 'DELETE',
+  });
+}

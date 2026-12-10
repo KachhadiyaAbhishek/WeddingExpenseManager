@@ -4,13 +4,21 @@ import PaymentSummary from './components/PaymentSummary';
 import ExpenseTable from './components/ExpenseTable';
 import ExpenseModal from './components/ExpenseModal';
 import DeleteConfirmModal from './components/DeleteConfirmModal';
+import TransactionHistoryModal from './components/TransactionHistoryModal';
+import TransactionModal from './components/TransactionModal';
 import {
+  addExpenseTransaction,
   createExpense,
   deleteExpense,
+  deleteTransaction,
   fetchDashboard,
   fetchExpenses,
+  fetchExpenseTransactions,
+  settleExpenseFullPayment,
   updateExpense,
+  updateTransaction,
 } from './services/api';
+import { formatAmount } from './utils/formatters';
 
 const FILTERS = [
   { key: 'all', label: 'All Expenses' },
@@ -37,10 +45,25 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
+  // Expense Add / Edit / Delete
   const [modalOpen, setModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
   const [deletingExpense, setDeletingExpense] = useState(null);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [isDeletingExpense, setIsDeletingExpense] = useState(false);
+
+  // Transaction History modal
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyExpense, setHistoryExpense] = useState(null);
+  const [historyTransactions, setHistoryTransactions] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // Transaction Add / Edit / Settle / Delete
+  const [txModalOpen, setTxModalOpen] = useState(false);
+  const [txTargetExpense, setTxTargetExpense] = useState(null);
+  const [editingTx, setEditingTx] = useState(null);
+  const [txInitialSettleMode, setTxInitialSettleMode] = useState(false);
+  const [deletingTx, setDeletingTx] = useState(null);
+  const [isDeletingTx, setIsDeletingTx] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     setLoadingDashboard(true);
@@ -66,6 +89,19 @@ export default function App() {
       setErrorMessage(err.message || 'Unable to load expenses.');
     } finally {
       setLoadingExpenses(false);
+    }
+  }, []);
+
+  const loadTransactionHistory = useCallback(async (expenseId) => {
+    setLoadingHistory(true);
+    try {
+      const data = await fetchExpenseTransactions(expenseId);
+      setHistoryExpense(data.expense);
+      setHistoryTransactions(data.transactions || []);
+    } catch (err) {
+      setErrorMessage(err.message || 'Unable to load transaction history.');
+    } finally {
+      setLoadingHistory(false);
     }
   }, []);
 
@@ -101,6 +137,14 @@ export default function App() {
     setEditingExpense(null);
   }
 
+  async function refreshAllData(activeExpenseId = null) {
+    const tasks = [loadDashboard(), loadExpenses(search, activeFilter)];
+    if (historyOpen && activeExpenseId) {
+      tasks.push(loadTransactionHistory(activeExpenseId));
+    }
+    await Promise.all(tasks);
+  }
+
   async function handleSaveExpense(payload) {
     setErrorMessage('');
     if (editingExpense) {
@@ -115,9 +159,9 @@ export default function App() {
     await Promise.all([loadDashboard(), loadExpenses(search, activeFilter)]);
   }
 
-  async function handleConfirmDelete() {
+  async function handleConfirmDeleteExpense() {
     if (!deletingExpense) return;
-    setIsDeleting(true);
+    setIsDeletingExpense(true);
     setErrorMessage('');
 
     try {
@@ -128,13 +172,84 @@ export default function App() {
     } catch (err) {
       setErrorMessage(err.message || 'Failed to delete expense.');
     } finally {
-      setIsDeleting(false);
+      setIsDeletingExpense(false);
+    }
+  }
+
+  async function handleShowTransactions(expense) {
+    setHistoryExpense(expense);
+    setHistoryTransactions([]);
+    setHistoryOpen(true);
+    await loadTransactionHistory(expense._id);
+  }
+
+  function openAddTransactionModal(expense, settle = false) {
+    setTxTargetExpense(expense);
+    setEditingTx(null);
+    setTxInitialSettleMode(settle);
+    setTxModalOpen(true);
+  }
+
+  function openEditTransactionModal(tx) {
+    setTxTargetExpense(historyExpense);
+    setEditingTx(tx);
+    setTxInitialSettleMode(false);
+    setTxModalOpen(true);
+  }
+
+  function closeTxModal() {
+    setTxModalOpen(false);
+    setEditingTx(null);
+    setTxTargetExpense(null);
+    setTxInitialSettleMode(false);
+  }
+
+  async function handleSaveTransaction(payload) {
+    if (!txTargetExpense) return;
+    setErrorMessage('');
+
+    if (editingTx) {
+      await updateTransaction(editingTx._id, payload);
+      setSuccessMessage('Transaction updated successfully.');
+    } else {
+      await addExpenseTransaction(txTargetExpense._id, payload);
+      setSuccessMessage('Transaction added successfully.');
+    }
+
+    const expenseId = txTargetExpense._id;
+    closeTxModal();
+    await refreshAllData(expenseId);
+  }
+
+  async function handleSettleFullPayment(expenseId, payload) {
+    setErrorMessage('');
+    await settleExpenseFullPayment(expenseId, payload);
+    setSuccessMessage('Full payment settled. Remaining balance is now 0.');
+    closeTxModal();
+    await refreshAllData(expenseId);
+  }
+
+  async function handleConfirmDeleteTransaction() {
+    if (!deletingTx) return;
+    setIsDeletingTx(true);
+    setErrorMessage('');
+
+    try {
+      await deleteTransaction(deletingTx._id);
+      const expenseId = deletingTx.expenseId || historyExpense?._id;
+      setDeletingTx(null);
+      setSuccessMessage('Transaction deleted successfully.');
+      await refreshAllData(expenseId);
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to delete transaction.');
+    } finally {
+      setIsDeletingTx(false);
     }
   }
 
   return (
     <div className="min-h-screen bg-[#FAF8F4] text-[#261F20]">
-      <main className="max-w-[1180px] mx-auto px-4 sm:px-8 py-8 sm:py-10 space-y-6">
+      <main className="max-w-[1260px] mx-auto px-4 sm:px-8 py-8 sm:py-10 space-y-6">
         {/* Dashboard Header */}
         <header className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -236,11 +351,13 @@ export default function App() {
           loading={loadingExpenses}
           onEdit={openEditModal}
           onDelete={(expense) => setDeletingExpense(expense)}
+          onAddTransaction={(expense) => openAddTransactionModal(expense, false)}
+          onShowTransactions={handleShowTransactions}
           hasFilters={Boolean(search.trim()) || activeFilter !== 'all'}
         />
       </main>
 
-      {/* Add / Edit Modal */}
+      {/* Add / Edit Expense Modal */}
       <ExpenseModal
         isOpen={modalOpen}
         editingExpense={editingExpense}
@@ -248,14 +365,67 @@ export default function App() {
         onSave={handleSaveExpense}
       />
 
-      {/* Delete Confirmation Modal */}
-      <DeleteConfirmModal
-        expense={deletingExpense}
-        deleting={isDeleting}
-        onCancel={() => {
-          if (!isDeleting) setDeletingExpense(null);
+      {/* Transaction History Modal */}
+      <TransactionHistoryModal
+        isOpen={historyOpen}
+        expense={historyExpense}
+        transactions={historyTransactions}
+        loading={loadingHistory}
+        onClose={() => {
+          setHistoryOpen(false);
+          setHistoryExpense(null);
+          setHistoryTransactions([]);
         }}
-        onConfirm={handleConfirmDelete}
+        onAddTransaction={() => openAddTransactionModal(historyExpense, false)}
+        onSettleFullPayment={() => openAddTransactionModal(historyExpense, true)}
+        onEditTransaction={openEditTransactionModal}
+        onDeleteTransaction={(tx) => setDeletingTx(tx)}
+      />
+
+      {/* Add / Edit / Settle Transaction Modal */}
+      <TransactionModal
+        isOpen={txModalOpen}
+        expense={txTargetExpense}
+        editingTransaction={editingTx}
+        initialSettleMode={txInitialSettleMode}
+        onClose={closeTxModal}
+        onSaveTransaction={handleSaveTransaction}
+        onSettleFullPayment={handleSettleFullPayment}
+      />
+
+      {/* Delete Expense Confirmation Modal */}
+      <DeleteConfirmModal
+        isOpen={Boolean(deletingExpense)}
+        title="Delete Expense"
+        itemName={deletingExpense?.purchase}
+        deleting={isDeletingExpense}
+        onCancel={() => {
+          if (!isDeletingExpense) setDeletingExpense(null);
+        }}
+        onConfirm={handleConfirmDeleteExpense}
+      />
+
+      {/* Delete Transaction Confirmation Modal */}
+      <DeleteConfirmModal
+        isOpen={Boolean(deletingTx)}
+        title="Delete Transaction"
+        description={
+          deletingTx ? (
+            <>
+              Are you sure you want to delete this payment of{' '}
+              <span className="font-semibold text-[#261F20]">
+                {formatAmount(deletingTx.amount)}
+              </span>{' '}
+              ({deletingTx.paymentMethod})? Remaining balance will be
+              recalculated automatically.
+            </>
+          ) : null
+        }
+        deleting={isDeletingTx}
+        onCancel={() => {
+          if (!isDeletingTx) setDeletingTx(null);
+        }}
+        onConfirm={handleConfirmDeleteTransaction}
       />
     </div>
   );
