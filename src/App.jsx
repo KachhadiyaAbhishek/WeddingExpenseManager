@@ -354,6 +354,7 @@ export default function App() {
           onAddTransaction={(expense) => openAddTransactionModal(expense, false)}
           onShowTransactions={handleShowTransactions}
           hasFilters={Boolean(search.trim()) || activeFilter !== 'all'}
+          filterKey={`${search}|${activeFilter}`}
         />
       </main>
 

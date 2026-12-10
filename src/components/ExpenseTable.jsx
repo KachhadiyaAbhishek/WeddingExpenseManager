@@ -1,5 +1,32 @@
-import { Pencil, PlusCircle, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  PlusCircle,
+  Trash2,
+} from 'lucide-react';
 import { formatAmount, formatDate } from '../utils/formatters';
+
+const PAGE_SIZE = 10;
+
+function getPageNumbers(currentPage, totalPages) {
+  if (totalPages <= 5) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = [1];
+  if (currentPage > 3) pages.push('ellipsis-start');
+
+  const start = Math.max(2, currentPage - 1);
+  const end = Math.min(totalPages - 1, currentPage + 1);
+  for (let p = start; p <= end; p++) {
+    pages.push(p);
+  }
+
+  if (currentPage < totalPages - 2) pages.push('ellipsis-end');
+  pages.push(totalPages);
+  return pages;
+}
 
 export default function ExpenseTable({
   expenses,
@@ -9,7 +36,28 @@ export default function ExpenseTable({
   onAddTransaction,
   onShowTransactions,
   hasFilters,
+  filterKey,
 }) {
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filterKey]);
+
+  const totalItems = expenses.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * PAGE_SIZE;
+  const paginatedExpenses = expenses.slice(startIndex, startIndex + PAGE_SIZE);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const pageNumbers = getPageNumbers(safePage, totalPages);
+
   return (
     <section
       aria-label="Expense Management Table"
@@ -49,7 +97,7 @@ export default function ExpenseTable({
                 </td>
               </tr>
             ) : (
-              expenses.map((expense) => {
+              paginatedExpenses.map((expense) => {
                 const isSettled = Number(expense.due) === 0;
                 const txCount = Number(expense.transactionCount || 0);
                 return (
@@ -157,6 +205,77 @@ export default function ExpenseTable({
           </tbody>
         </table>
       </div>
+
+      {!loading && totalItems > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-3.5 border-t border-[#F0ECE4] bg-[#FCFBF8]">
+          <p className="text-xs text-[#6A615E] text-center sm:text-left">
+            Showing{' '}
+            <span className="font-semibold text-[#261F20]">
+              {startIndex + 1}–{Math.min(startIndex + PAGE_SIZE, totalItems)}
+            </span>{' '}
+            of{' '}
+            <span className="font-semibold text-[#261F20]">{totalItems}</span>{' '}
+            {totalItems === 1 ? 'expense' : 'expenses'}
+          </p>
+
+          {totalPages > 1 && (
+            <nav
+              aria-label="Expense table pagination"
+              className="flex items-center justify-center gap-1.5"
+            >
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={safePage === 1}
+                aria-label="Previous page"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E8E2D8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#4A4340] hover:bg-[#F4EFE4] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span className="hidden xs:inline">Prev</span>
+              </button>
+
+              {pageNumbers.map((item) =>
+                typeof item === 'string' ? (
+                  <span
+                    key={item}
+                    className="px-1.5 text-xs text-[#8C827C] select-none"
+                  >
+                    ...
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => setCurrentPage(item)}
+                    aria-label={`Page ${item}`}
+                    aria-current={item === safePage ? 'page' : undefined}
+                    className={`min-w-[30px] h-[30px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      item === safePage
+                        ? 'bg-[#822940] text-white shadow-xs'
+                        : 'border border-[#E8E2D8] bg-white text-[#4A4340] hover:bg-[#F4EFE4]'
+                    }`}
+                  >
+                    {item}
+                  </button>
+                )
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setCurrentPage((p) => Math.min(totalPages, p + 1))
+                }
+                disabled={safePage === totalPages}
+                aria-label="Next page"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E8E2D8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#4A4340] hover:bg-[#F4EFE4] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              >
+                <span className="hidden xs:inline">Next</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </nav>
+          )}
+        </div>
+      )}
     </section>
   );
 }
