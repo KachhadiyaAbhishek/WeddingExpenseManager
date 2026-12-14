@@ -13,13 +13,14 @@ function getTransport() {
   if (customTransport) return customTransport;
 
   const host = process.env.SMTP_HOST?.trim();
-  const port = Number(process.env.SMTP_PORT) || 587;
+  const port = Number(process.env.SMTP_PORT?.trim()) || 587;
   const user = process.env.SMTP_USER?.trim();
   const pass = process.env.SMTP_PASS?.trim();
+  const secureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
 
   if (!host || !user || !pass) {
     const err = new Error(
-      'Email OTP service is not configured. Please set SMTP_HOST, SMTP_USER, and SMTP_PASS.'
+      'Email OTP service is not configured. Please set SMTP_HOST, SMTP_USER, and SMTP_PASS (or BREVO_API_KEY / RESEND_API_KEY).'
     );
     err.statusCode = 503;
     throw err;
@@ -28,13 +29,65 @@ function getTransport() {
   return nodemailer.createTransport({
     host,
     port,
-    secure: process.env.SMTP_SECURE === 'true' || port === 465,
+    secure: secureEnv === 'true' || port === 465,
     auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
   });
 }
 
+async function sendViaBrevo({ from, to, subject, plainText, html }) {
+  const apiKey = process.env.BREVO_API_KEY.trim();
+  const senderEmail = from.match(/<([^>]+)>/)?.[1] || from;
+  const senderName = from.includes('<') ? from.split('<')[0].trim() : 'VivahBook';
+
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'api-key': apiKey,
+    },
+    body: JSON.stringify({
+      sender: { name: senderName || 'VivahBook', email: senderEmail },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+      textContent: plainText,
+    }),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => '');
+    throw new Error(`Brevo API error (${res.status}): ${errBody}`);
+  }
+}
+
+async function sendViaResend({ from, to, subject, plainText, html }) {
+  const apiKey = process.env.RESEND_API_KEY.trim();
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject,
+      html,
+      text: plainText,
+    }),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => '');
+    throw new Error(`Resend API error (${res.status}): ${errBody}`);
+  }
+}
+
 async function sendOtpEmail({ to, subject, heading, bodyHtml, plainText, otp }) {
-  const transporter = getTransport();
   const from =
     process.env.EMAIL_FROM?.trim() ||
     process.env.SMTP_USER?.trim() ||
@@ -56,13 +109,34 @@ async function sendOtpEmail({ to, subject, heading, bodyHtml, plainText, otp }) 
     </div>
   `;
 
-  await transporter.sendMail({
-    from,
-    to,
-    subject,
-    text: plainText,
-    html,
-  });
+  try {
+    if (!customTransport && process.env.BREVO_API_KEY?.trim()) {
+      await sendViaBrevo({ from, to, subject, plainText, html });
+      return;
+    }
+
+    if (!customTransport && process.env.RESEND_API_KEY?.trim()) {
+      await sendViaResend({ from, to, subject, plainText, html });
+      return;
+    }
+
+    const transporter = getTransport();
+    await transporter.sendMail({
+      from,
+      to,
+      subject,
+      text: plainText,
+      html,
+    });
+  } catch (error) {
+    console.error('[VivahBook Email Error]', error?.message || error);
+    if (error?.statusCode) throw error;
+    const wrapped = new Error(
+      'Unable to send OTP email right now. Check your email service configuration and server logs.'
+    );
+    wrapped.statusCode = 502;
+    throw wrapped;
+  }
 }
 
 export async function sendPasswordResetOtpEmail({ to, familyName, otp }) {
