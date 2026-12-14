@@ -4,6 +4,12 @@ export const PAYMENT_METHODS = ['UPI', 'Cash', 'Bank Transfer', 'Other'];
 
 const expenseSchema = new mongoose.Schema(
   {
+    familyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Family',
+      required: [true, 'Family ID is required'],
+      index: true,
+    },
     purchase: {
       type: String,
       required: [true, 'Purchase / Vendor name is required'],
@@ -93,6 +99,9 @@ const expenseSchema = new mongoose.Schema(
     collection: 'expenses',
   }
 );
+
+expenseSchema.index({ familyId: 1, date: -1, createdAt: -1 });
+expenseSchema.index({ familyId: 1, due: 1 });
 
 expenseSchema.pre('validate', function calculateDue(next) {
   if (!this.mobile || !this.mobile.trim()) {

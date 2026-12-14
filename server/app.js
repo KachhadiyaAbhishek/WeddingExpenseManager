@@ -1,13 +1,25 @@
 import express from 'express';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
 import { connectDB } from './db.js';
 import Expense, { PAYMENT_METHODS } from './models/Expense.js';
 import ExpenseTransaction from './models/ExpenseTransaction.js';
+import authRouter from './routes/auth.js';
+import invitationsRouter from './routes/invitations.js';
+import { requireAuth } from './middleware/auth.js';
+import { runWithTransaction } from './utils/dbTransaction.js';
 
 const app = express();
 
-app.use(cors());
+app.set('trust proxy', 1);
+app.use(
+  cors({
+    origin: true,
+    credentials: true,
+  })
+);
+app.use(cookieParser());
 app.use(express.json({ limit: '1mb' }));
 
 function escapeRegex(value) {
@@ -109,10 +121,17 @@ function validateTransactionInput({ amount, date, paymentMethod }) {
   return errors;
 }
 
-async function ensureLegacyInitialTransaction(expense) {
-  const count = await ExpenseTransaction.countDocuments({ expenseId: expense._id });
+async function ensureLegacyInitialTransaction(expense, familyId, session = null) {
+  const countQuery = ExpenseTransaction.countDocuments({
+    expenseId: expense._id,
+    familyId,
+  });
+  if (session) countQuery.session(session);
+  const count = await countQuery;
+
   if (count === 0 && Number(expense.advance) > 0) {
-    await ExpenseTransaction.create({
+    const initialTx = new ExpenseTransaction({
+      familyId,
       expenseId: expense._id,
       amount: Number(expense.advance),
       date: expense.date,
@@ -123,16 +142,25 @@ async function ensureLegacyInitialTransaction(expense) {
       notes: 'Initial advance',
       isInitial: true,
     });
+    await initialTx.save(session ? { session } : undefined);
   }
 }
 
-async function getTransactionsTotal(expenseId, excludeTransactionId = null) {
-  const match = { expenseId: new mongoose.Types.ObjectId(expenseId) };
+async function getTransactionsTotal(
+  expenseId,
+  familyId,
+  excludeTransactionId = null,
+  session = null
+) {
+  const match = {
+    expenseId: new mongoose.Types.ObjectId(expenseId),
+    familyId: new mongoose.Types.ObjectId(familyId),
+  };
   if (excludeTransactionId) {
     match._id = { $ne: new mongoose.Types.ObjectId(excludeTransactionId) };
   }
 
-  const [agg] = await ExpenseTransaction.aggregate([
+  const aggQuery = ExpenseTransaction.aggregate([
     { $match: match },
     {
       $group: {
@@ -142,6 +170,8 @@ async function getTransactionsTotal(expenseId, excludeTransactionId = null) {
       },
     },
   ]);
+  if (session) aggQuery.session(session);
+  const [agg] = await aggQuery;
 
   return {
     totalPaid: agg ? Number(agg.totalPaid.toFixed(2)) : 0,
@@ -149,14 +179,21 @@ async function getTransactionsTotal(expenseId, excludeTransactionId = null) {
   };
 }
 
-async function recalculateExpenseTotals(expenseId) {
-  const expense = await Expense.findById(expenseId);
+async function recalculateExpenseTotals(expenseId, familyId, session = null) {
+  const findQuery = Expense.findOne({ _id: expenseId, familyId });
+  if (session) findQuery.session(session);
+  const expense = await findQuery;
   if (!expense) return null;
 
-  const { totalPaid, count } = await getTransactionsTotal(expense._id);
+  const { totalPaid, count } = await getTransactionsTotal(
+    expense._id,
+    familyId,
+    null,
+    session
+  );
   expense.advance = totalPaid;
   expense.due = Math.max(0, Number((expense.amount - totalPaid).toFixed(2)));
-  await expense.save();
+  await expense.save(session ? { session } : undefined);
 
   return { expense, transactionCount: count };
 }
@@ -166,7 +203,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 // Ensure MongoDB connection before handling data API routes
-app.use('/api', async (_req, res, next) => {
+app.use('/api', async (_req, _res, next) => {
   try {
     await connectDB();
     next();
@@ -175,10 +212,16 @@ app.use('/api', async (_req, res, next) => {
   }
 });
 
-// GET /api/dashboard — Get total amount, paid, due, and payment percentage
-app.get('/api/dashboard', async (_req, res, next) => {
+// Authentication & invitation routes
+app.use('/api/auth', authRouter);
+app.use('/api/invitations', invitationsRouter);
+
+// GET /api/dashboard — Family-isolated summary metrics
+app.get('/api/dashboard', requireAuth, async (req, res, next) => {
   try {
+    const familyObjectId = new mongoose.Types.ObjectId(req.familyId);
     const [summary] = await Expense.aggregate([
+      { $match: { familyId: familyObjectId } },
       {
         $group: {
           _id: null,
@@ -213,11 +256,11 @@ app.get('/api/dashboard', async (_req, res, next) => {
   }
 });
 
-// GET /api/expenses — Fetch all expenses with transaction counts
-app.get('/api/expenses', async (req, res, next) => {
+// GET /api/expenses — Fetch all expenses for authenticated family
+app.get('/api/expenses', requireAuth, async (req, res, next) => {
   try {
     const { search = '', filter = 'all' } = req.query;
-    const query = {};
+    const query = { familyId: req.familyId };
 
     const trimmedSearch = typeof search === 'string' ? search.trim() : '';
     if (trimmedSearch) {
@@ -237,7 +280,12 @@ app.get('/api/expenses', async (req, res, next) => {
     const expenseIds = expenses.map((e) => e._id);
     const txCounts = expenseIds.length
       ? await ExpenseTransaction.aggregate([
-          { $match: { expenseId: { $in: expenseIds } } },
+          {
+            $match: {
+              familyId: new mongoose.Types.ObjectId(req.familyId),
+              expenseId: { $in: expenseIds },
+            },
+          },
           { $group: { _id: '$expenseId', count: { $sum: 1 } } },
         ])
       : [];
@@ -269,8 +317,8 @@ app.get('/api/expenses', async (req, res, next) => {
   }
 });
 
-// POST /api/expenses — Add new expense (and seed initial transaction if advance > 0)
-app.post('/api/expenses', async (req, res, next) => {
+// POST /api/expenses — Add new expense for authenticated family
+app.post('/api/expenses', requireAuth, async (req, res, next) => {
   try {
     const payload = parseExpensePayload(req.body ?? {});
     const validationErrors = validateExpenseInput(payload);
@@ -282,81 +330,20 @@ app.post('/api/expenses', async (req, res, next) => {
       });
     }
 
-    const due = Math.max(0, Number((payload.amount - payload.advance).toFixed(2)));
-
-    const expense = await Expense.create({
-      ...payload,
-      due,
-    });
-
-    let transactionCount = 0;
-    if (payload.advance > 0) {
-      await ExpenseTransaction.create({
-        expenseId: expense._id,
-        amount: payload.advance,
-        date: payload.date,
-        paymentMethod: payload.paymentMethod,
-        paidBy: payload.whosePaid,
-        notes: payload.note ? `Initial advance - ${payload.note}` : 'Initial advance',
-        isInitial: true,
+    const result = await runWithTransaction(async (session) => {
+      const due = Math.max(0, Number((payload.amount - payload.advance).toFixed(2)));
+      const expense = new Expense({
+        ...payload,
+        familyId: req.familyId,
+        due,
       });
-      transactionCount = 1;
-    }
+      await expense.save(session ? { session } : undefined);
 
-    res.status(201).json({
-      message: 'Expense added successfully.',
-      expense: {
-        ...expense.toObject(),
-        transactionCount,
-      },
-    });
-  } catch (error) {
-    next(error);
-  }
-});
-
-// PUT /api/expenses/:id — Update expense (preserving transaction integrity)
-app.put('/api/expenses/:id', async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid expense ID.' });
-    }
-
-    const payload = parseExpensePayload(req.body ?? {});
-    const validationErrors = validateExpenseInput(payload);
-
-    if (validationErrors.length > 0) {
-      return res.status(400).json({
-        message: validationErrors[0],
-        errors: validationErrors,
-      });
-    }
-
-    const existing = await Expense.findById(id);
-    if (!existing) {
-      return res.status(404).json({ message: 'Expense not found.' });
-    }
-
-    await ensureLegacyInitialTransaction(existing);
-    const existingTxs = await ExpenseTransaction.find({ expenseId: existing._id });
-
-    existing.purchase = payload.purchase;
-    existing.date = payload.date;
-    existing.mobile = payload.mobile;
-    existing.amount = payload.amount;
-    existing.whosePaid = payload.whosePaid;
-    existing.paymentMethod = payload.paymentMethod;
-    existing.note = payload.note;
-
-    if (existingTxs.length === 0) {
-      existing.advance = payload.advance;
-      existing.due = Math.max(0, Number((payload.amount - payload.advance).toFixed(2)));
-      await existing.save();
-
+      let transactionCount = 0;
       if (payload.advance > 0) {
-        await ExpenseTransaction.create({
-          expenseId: existing._id,
+        const initialTx = new ExpenseTransaction({
+          familyId: req.familyId,
+          expenseId: expense._id,
           amount: payload.advance,
           date: payload.date,
           paymentMethod: payload.paymentMethod,
@@ -364,59 +351,18 @@ app.put('/api/expenses/:id', async (req, res, next) => {
           notes: payload.note ? `Initial advance - ${payload.note}` : 'Initial advance',
           isInitial: true,
         });
+        await initialTx.save(session ? { session } : undefined);
+        transactionCount = 1;
       }
 
-      return res.status(200).json({
-        message: 'Expense updated successfully.',
-        expense: {
-          ...existing.toObject(),
-          transactionCount: payload.advance > 0 ? 1 : 0,
-        },
-      });
-    }
+      return { expense, transactionCount };
+    });
 
-    if (existingTxs.length === 1 && existingTxs[0].isInitial) {
-      const initialTx = existingTxs[0];
-      if (payload.advance > 0) {
-        initialTx.amount = payload.advance;
-        initialTx.date = payload.date;
-        initialTx.paymentMethod = payload.paymentMethod;
-        initialTx.paidBy = payload.whosePaid;
-        await initialTx.save();
-        existing.advance = payload.advance;
-      } else {
-        await ExpenseTransaction.findByIdAndDelete(initialTx._id);
-        existing.advance = 0;
-      }
-      existing.due = Math.max(0, Number((payload.amount - existing.advance).toFixed(2)));
-      await existing.save();
-
-      return res.status(200).json({
-        message: 'Expense updated successfully.',
-        expense: {
-          ...existing.toObject(),
-          transactionCount: payload.advance > 0 ? 1 : 0,
-        },
-      });
-    }
-
-    // Multiple or custom transactions exist: never overwrite totalPaid from expense form
-    const { totalPaid, count } = await getTransactionsTotal(existing._id);
-    if (Number(payload.amount.toFixed(2)) < Number(totalPaid.toFixed(2))) {
-      return res.status(400).json({
-        message: `Total Expense Amount cannot be less than Total Paid (${totalPaid}).`,
-      });
-    }
-
-    existing.advance = totalPaid;
-    existing.due = Math.max(0, Number((payload.amount - totalPaid).toFixed(2)));
-    await existing.save();
-
-    res.status(200).json({
-      message: 'Expense updated successfully.',
+    res.status(201).json({
+      message: 'Expense added successfully.',
       expense: {
-        ...existing.toObject(),
-        transactionCount: count,
+        ...result.expense.toObject(),
+        transactionCount: result.transactionCount,
       },
     });
   } catch (error) {
@@ -424,20 +370,162 @@ app.put('/api/expenses/:id', async (req, res, next) => {
   }
 });
 
-// DELETE /api/expenses/:id — Delete expense and its transactions
-app.delete('/api/expenses/:id', async (req, res, next) => {
+// PUT /api/expenses/:id — Update expense owned by authenticated family
+app.put('/api/expenses/:id', requireAuth, async (req, res, next) => {
   try {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: 'Invalid expense ID.' });
     }
 
-    const deleted = await Expense.findByIdAndDelete(id);
+    const payload = parseExpensePayload(req.body ?? {});
+    const validationErrors = validateExpenseInput(payload);
+
+    if (validationErrors.length > 0) {
+      return res.status(400).json({
+        message: validationErrors[0],
+        errors: validationErrors,
+      });
+    }
+
+    const outcome = await runWithTransaction(async (session) => {
+      const findExpense = Expense.findOne({ _id: id, familyId: req.familyId });
+      if (session) findExpense.session(session);
+      const existing = await findExpense;
+      if (!existing) {
+        return { notFound: true };
+      }
+
+      await ensureLegacyInitialTransaction(existing, req.familyId, session);
+      const findTxs = ExpenseTransaction.find({
+        expenseId: existing._id,
+        familyId: req.familyId,
+      });
+      if (session) findTxs.session(session);
+      const existingTxs = await findTxs;
+
+      existing.purchase = payload.purchase;
+      existing.date = payload.date;
+      existing.mobile = payload.mobile;
+      existing.amount = payload.amount;
+      existing.whosePaid = payload.whosePaid;
+      existing.paymentMethod = payload.paymentMethod;
+      existing.note = payload.note;
+
+      if (existingTxs.length === 0) {
+        existing.advance = payload.advance;
+        existing.due = Math.max(0, Number((payload.amount - payload.advance).toFixed(2)));
+        await existing.save(session ? { session } : undefined);
+
+        if (payload.advance > 0) {
+          const initialTx = new ExpenseTransaction({
+            familyId: req.familyId,
+            expenseId: existing._id,
+            amount: payload.advance,
+            date: payload.date,
+            paymentMethod: payload.paymentMethod,
+            paidBy: payload.whosePaid,
+            notes: payload.note ? `Initial advance - ${payload.note}` : 'Initial advance',
+            isInitial: true,
+          });
+          await initialTx.save(session ? { session } : undefined);
+        }
+
+        return {
+          expense: existing,
+          transactionCount: payload.advance > 0 ? 1 : 0,
+        };
+      }
+
+      if (existingTxs.length === 1 && existingTxs[0].isInitial) {
+        const initialTx = existingTxs[0];
+        if (payload.advance > 0) {
+          initialTx.amount = payload.advance;
+          initialTx.date = payload.date;
+          initialTx.paymentMethod = payload.paymentMethod;
+          initialTx.paidBy = payload.whosePaid;
+          await initialTx.save(session ? { session } : undefined);
+          existing.advance = payload.advance;
+        } else {
+          await ExpenseTransaction.deleteOne(
+            { _id: initialTx._id, familyId: req.familyId },
+            session ? { session } : undefined
+          );
+          existing.advance = 0;
+        }
+        existing.due = Math.max(0, Number((payload.amount - existing.advance).toFixed(2)));
+        await existing.save(session ? { session } : undefined);
+
+        return {
+          expense: existing,
+          transactionCount: payload.advance > 0 ? 1 : 0,
+        };
+      }
+
+      const { totalPaid, count } = await getTransactionsTotal(
+        existing._id,
+        req.familyId,
+        null,
+        session
+      );
+      if (Number(payload.amount.toFixed(2)) < Number(totalPaid.toFixed(2))) {
+        return {
+          badRequest: `Total Expense Amount cannot be less than Total Paid (${totalPaid}).`,
+        };
+      }
+
+      existing.advance = totalPaid;
+      existing.due = Math.max(0, Number((payload.amount - totalPaid).toFixed(2)));
+      await existing.save(session ? { session } : undefined);
+
+      return { expense: existing, transactionCount: count };
+    });
+
+    if (outcome.notFound) {
+      return res.status(404).json({ message: 'Expense not found.' });
+    }
+    if (outcome.badRequest) {
+      return res.status(400).json({ message: outcome.badRequest });
+    }
+
+    res.status(200).json({
+      message: 'Expense updated successfully.',
+      expense: {
+        ...outcome.expense.toObject(),
+        transactionCount: outcome.transactionCount,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// DELETE /api/expenses/:id — Delete expense and its transactions (family-scoped)
+app.delete('/api/expenses/:id', requireAuth, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid expense ID.' });
+    }
+
+    const deleted = await runWithTransaction(async (session) => {
+      const delExpense = Expense.findOneAndDelete(
+        { _id: id, familyId: req.familyId },
+        session ? { session } : undefined
+      );
+      const doc = await delExpense;
+      if (!doc) return null;
+
+      await ExpenseTransaction.deleteMany(
+        { expenseId: id, familyId: req.familyId },
+        session ? { session } : undefined
+      );
+      return doc;
+    });
+
     if (!deleted) {
       return res.status(404).json({ message: 'Expense not found.' });
     }
-
-    await ExpenseTransaction.deleteMany({ expenseId: id });
 
     res.status(200).json({
       message: 'Expense deleted successfully.',
@@ -448,23 +536,26 @@ app.delete('/api/expenses/:id', async (req, res, next) => {
   }
 });
 
-// GET /api/expenses/:id/transactions — View transaction history for an expense
-app.get('/api/expenses/:id/transactions', async (req, res, next) => {
+// GET /api/expenses/:id/transactions — View transaction history (family-scoped)
+app.get('/api/expenses/:id/transactions', requireAuth, async (req, res, next) => {
   try {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: 'Invalid expense ID.' });
     }
 
-    const expense = await Expense.findById(id);
+    const expense = await Expense.findOne({ _id: id, familyId: req.familyId });
     if (!expense) {
       return res.status(404).json({ message: 'Expense not found.' });
     }
 
-    await ensureLegacyInitialTransaction(expense);
-    const synced = await recalculateExpenseTotals(expense._id);
+    await ensureLegacyInitialTransaction(expense, req.familyId);
+    const synced = await recalculateExpenseTotals(expense._id, req.familyId);
 
-    const transactions = await ExpenseTransaction.find({ expenseId: expense._id })
+    const transactions = await ExpenseTransaction.find({
+      expenseId: expense._id,
+      familyId: req.familyId,
+    })
       .sort({ date: -1, createdAt: -1 })
       .lean();
 
@@ -488,20 +579,13 @@ app.get('/api/expenses/:id/transactions', async (req, res, next) => {
   }
 });
 
-// POST /api/expenses/:id/transactions — Add a payment transaction
-app.post('/api/expenses/:id/transactions', async (req, res, next) => {
+// POST /api/expenses/:id/transactions — Add payment transaction (family-scoped)
+app.post('/api/expenses/:id/transactions', requireAuth, async (req, res, next) => {
   try {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: 'Invalid expense ID.' });
     }
-
-    const expense = await Expense.findById(id);
-    if (!expense) {
-      return res.status(404).json({ message: 'Expense not found.' });
-    }
-
-    await ensureLegacyInitialTransaction(expense);
 
     const payload = parseTransactionPayload(req.body ?? {});
     const validationErrors = validateTransactionInput(payload);
@@ -512,34 +596,62 @@ app.post('/api/expenses/:id/transactions', async (req, res, next) => {
       });
     }
 
-    const { totalPaid } = await getTransactionsTotal(expense._id);
-    const remaining = Math.max(0, Number((expense.amount - totalPaid).toFixed(2)));
+    const outcome = await runWithTransaction(async (session) => {
+      const findExpense = Expense.findOne({ _id: id, familyId: req.familyId });
+      if (session) findExpense.session(session);
+      const expense = await findExpense;
+      if (!expense) {
+        return { notFound: true };
+      }
 
-    if (remaining <= 0) {
-      return res.status(400).json({
-        message: 'This expense is already fully settled.',
+      await ensureLegacyInitialTransaction(expense, req.familyId, session);
+
+      const { totalPaid } = await getTransactionsTotal(
+        expense._id,
+        req.familyId,
+        null,
+        session
+      );
+      const remaining = Math.max(0, Number((expense.amount - totalPaid).toFixed(2)));
+
+      if (remaining <= 0) {
+        return { badRequest: 'This expense is already fully settled.' };
+      }
+
+      if (Number(payload.amount.toFixed(2)) > remaining) {
+        return {
+          badRequest: `Payment amount cannot exceed the remaining balance (${remaining}).`,
+        };
+      }
+
+      const transaction = new ExpenseTransaction({
+        familyId: req.familyId,
+        expenseId: expense._id,
+        ...payload,
       });
-    }
+      await transaction.save(session ? { session } : undefined);
 
-    if (Number(payload.amount.toFixed(2)) > remaining) {
-      return res.status(400).json({
-        message: `Payment amount cannot exceed the remaining balance (${remaining}).`,
-      });
-    }
-
-    const transaction = await ExpenseTransaction.create({
-      expenseId: expense._id,
-      ...payload,
+      const synced = await recalculateExpenseTotals(
+        expense._id,
+        req.familyId,
+        session
+      );
+      return { transaction, synced };
     });
 
-    const synced = await recalculateExpenseTotals(expense._id);
+    if (outcome.notFound) {
+      return res.status(404).json({ message: 'Expense not found.' });
+    }
+    if (outcome.badRequest) {
+      return res.status(400).json({ message: outcome.badRequest });
+    }
 
     res.status(201).json({
       message: 'Transaction added successfully.',
-      transaction,
+      transaction: outcome.transaction,
       expense: {
-        ...synced.expense.toObject(),
-        transactionCount: synced.transactionCount,
+        ...outcome.synced.expense.toObject(),
+        transactionCount: outcome.synced.transactionCount,
       },
     });
   } catch (error) {
@@ -547,68 +659,89 @@ app.post('/api/expenses/:id/transactions', async (req, res, next) => {
   }
 });
 
-// POST /api/expenses/:id/settle — Settle full remaining balance
-app.post('/api/expenses/:id/settle', async (req, res, next) => {
+// POST /api/expenses/:id/settle — Settle full remaining balance (family-scoped)
+app.post('/api/expenses/:id/settle', requireAuth, async (req, res, next) => {
   try {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: 'Invalid expense ID.' });
     }
 
-    const expense = await Expense.findById(id);
-    if (!expense) {
-      return res.status(404).json({ message: 'Expense not found.' });
-    }
-
-    await ensureLegacyInitialTransaction(expense);
-
-    const { totalPaid } = await getTransactionsTotal(expense._id);
-    const remaining = Math.max(0, Number((expense.amount - totalPaid).toFixed(2)));
-
-    if (remaining <= 0) {
-      return res.status(400).json({
-        message: 'This expense is already fully settled.',
-      });
-    }
-
     const body = req.body ?? {};
-    const date =
-      typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim())
-        ? body.date.trim()
-        : getTodayIsoDate();
+    const outcome = await runWithTransaction(async (session) => {
+      const findExpense = Expense.findOne({ _id: id, familyId: req.familyId });
+      if (session) findExpense.session(session);
+      const expense = await findExpense;
+      if (!expense) {
+        return { notFound: true };
+      }
 
-    const rawMethod =
-      typeof body.paymentMethod === 'string' ? body.paymentMethod.trim() : '';
-    const paymentMethod = PAYMENT_METHODS.includes(rawMethod)
-      ? rawMethod
-      : PAYMENT_METHODS.includes(expense.paymentMethod)
-        ? expense.paymentMethod
-        : 'UPI';
+      await ensureLegacyInitialTransaction(expense, req.familyId, session);
 
-    const rawPaidBy = typeof body.paidBy === 'string' ? body.paidBy.trim() : '';
-    const paidBy = rawPaidBy || expense.whosePaid || '-';
+      const { totalPaid } = await getTransactionsTotal(
+        expense._id,
+        req.familyId,
+        null,
+        session
+      );
+      const remaining = Math.max(0, Number((expense.amount - totalPaid).toFixed(2)));
 
-    const rawNotes = typeof body.notes === 'string' ? body.notes.trim() : '';
-    const notes = rawNotes || 'Full payment settlement';
+      if (remaining <= 0) {
+        return { badRequest: 'This expense is already fully settled.' };
+      }
 
-    const transaction = await ExpenseTransaction.create({
-      expenseId: expense._id,
-      amount: remaining,
-      date,
-      paymentMethod,
-      paidBy,
-      notes,
-      isSettlement: true,
+      const date =
+        typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim())
+          ? body.date.trim()
+          : getTodayIsoDate();
+
+      const rawMethod =
+        typeof body.paymentMethod === 'string' ? body.paymentMethod.trim() : '';
+      const paymentMethod = PAYMENT_METHODS.includes(rawMethod)
+        ? rawMethod
+        : PAYMENT_METHODS.includes(expense.paymentMethod)
+          ? expense.paymentMethod
+          : 'UPI';
+
+      const rawPaidBy = typeof body.paidBy === 'string' ? body.paidBy.trim() : '';
+      const paidBy = rawPaidBy || expense.whosePaid || '-';
+
+      const rawNotes = typeof body.notes === 'string' ? body.notes.trim() : '';
+      const notes = rawNotes || 'Full payment settlement';
+
+      const transaction = new ExpenseTransaction({
+        familyId: req.familyId,
+        expenseId: expense._id,
+        amount: remaining,
+        date,
+        paymentMethod,
+        paidBy,
+        notes,
+        isSettlement: true,
+      });
+      await transaction.save(session ? { session } : undefined);
+
+      const synced = await recalculateExpenseTotals(
+        expense._id,
+        req.familyId,
+        session
+      );
+      return { transaction, synced };
     });
 
-    const synced = await recalculateExpenseTotals(expense._id);
+    if (outcome.notFound) {
+      return res.status(404).json({ message: 'Expense not found.' });
+    }
+    if (outcome.badRequest) {
+      return res.status(400).json({ message: outcome.badRequest });
+    }
 
     res.status(201).json({
       message: 'Full payment settled successfully.',
-      transaction,
+      transaction: outcome.transaction,
       expense: {
-        ...synced.expense.toObject(),
-        transactionCount: synced.transactionCount,
+        ...outcome.synced.expense.toObject(),
+        transactionCount: outcome.synced.transactionCount,
       },
     });
   } catch (error) {
@@ -616,22 +749,12 @@ app.post('/api/expenses/:id/settle', async (req, res, next) => {
   }
 });
 
-// PUT /api/transactions/:transactionId — Edit an existing transaction
-app.put('/api/transactions/:transactionId', async (req, res, next) => {
+// PUT /api/transactions/:transactionId — Edit an existing transaction (family-scoped)
+app.put('/api/transactions/:transactionId', requireAuth, async (req, res, next) => {
   try {
     const { transactionId } = req.params;
     if (!mongoose.Types.ObjectId.isValid(transactionId)) {
       return res.status(400).json({ message: 'Invalid transaction ID.' });
-    }
-
-    const existingTx = await ExpenseTransaction.findById(transactionId);
-    if (!existingTx) {
-      return res.status(404).json({ message: 'Transaction not found.' });
-    }
-
-    const expense = await Expense.findById(existingTx.expenseId);
-    if (!expense) {
-      return res.status(404).json({ message: 'Parent expense not found.' });
     }
 
     const payload = parseTransactionPayload(req.body ?? {});
@@ -643,33 +766,69 @@ app.put('/api/transactions/:transactionId', async (req, res, next) => {
       });
     }
 
-    const { totalPaid: otherPaid } = await getTransactionsTotal(
-      expense._id,
-      existingTx._id
-    );
-    const maxAllowed = Math.max(0, Number((expense.amount - otherPaid).toFixed(2)));
-
-    if (Number(payload.amount.toFixed(2)) > maxAllowed) {
-      return res.status(400).json({
-        message: `Updated payment amount cannot exceed remaining allowable balance (${maxAllowed}).`,
+    const outcome = await runWithTransaction(async (session) => {
+      const findTx = ExpenseTransaction.findOne({
+        _id: transactionId,
+        familyId: req.familyId,
       });
+      if (session) findTx.session(session);
+      const existingTx = await findTx;
+      if (!existingTx) {
+        return { notFound: 'Transaction not found.' };
+      }
+
+      const findExpense = Expense.findOne({
+        _id: existingTx.expenseId,
+        familyId: req.familyId,
+      });
+      if (session) findExpense.session(session);
+      const expense = await findExpense;
+      if (!expense) {
+        return { notFound: 'Parent expense not found.' };
+      }
+
+      const { totalPaid: otherPaid } = await getTransactionsTotal(
+        expense._id,
+        req.familyId,
+        existingTx._id,
+        session
+      );
+      const maxAllowed = Math.max(0, Number((expense.amount - otherPaid).toFixed(2)));
+
+      if (Number(payload.amount.toFixed(2)) > maxAllowed) {
+        return {
+          badRequest: `Updated payment amount cannot exceed remaining allowable balance (${maxAllowed}).`,
+        };
+      }
+
+      existingTx.amount = payload.amount;
+      existingTx.date = payload.date;
+      existingTx.paymentMethod = payload.paymentMethod;
+      existingTx.paidBy = payload.paidBy;
+      existingTx.notes = payload.notes;
+      await existingTx.save(session ? { session } : undefined);
+
+      const synced = await recalculateExpenseTotals(
+        expense._id,
+        req.familyId,
+        session
+      );
+      return { transaction: existingTx, synced };
+    });
+
+    if (outcome.notFound) {
+      return res.status(404).json({ message: outcome.notFound });
     }
-
-    existingTx.amount = payload.amount;
-    existingTx.date = payload.date;
-    existingTx.paymentMethod = payload.paymentMethod;
-    existingTx.paidBy = payload.paidBy;
-    existingTx.notes = payload.notes;
-    await existingTx.save();
-
-    const synced = await recalculateExpenseTotals(expense._id);
+    if (outcome.badRequest) {
+      return res.status(400).json({ message: outcome.badRequest });
+    }
 
     res.status(200).json({
       message: 'Transaction updated successfully.',
-      transaction: existingTx,
+      transaction: outcome.transaction,
       expense: {
-        ...synced.expense.toObject(),
-        transactionCount: synced.transactionCount,
+        ...outcome.synced.expense.toObject(),
+        transactionCount: outcome.synced.transactionCount,
       },
     });
   } catch (error) {
@@ -677,28 +836,42 @@ app.put('/api/transactions/:transactionId', async (req, res, next) => {
   }
 });
 
-// DELETE /api/transactions/:transactionId — Delete a transaction
-app.delete('/api/transactions/:transactionId', async (req, res, next) => {
+// DELETE /api/transactions/:transactionId — Delete a transaction (family-scoped)
+app.delete('/api/transactions/:transactionId', requireAuth, async (req, res, next) => {
   try {
     const { transactionId } = req.params;
     if (!mongoose.Types.ObjectId.isValid(transactionId)) {
       return res.status(400).json({ message: 'Invalid transaction ID.' });
     }
 
-    const deleted = await ExpenseTransaction.findByIdAndDelete(transactionId);
-    if (!deleted) {
+    const outcome = await runWithTransaction(async (session) => {
+      const deleted = await ExpenseTransaction.findOneAndDelete(
+        { _id: transactionId, familyId: req.familyId },
+        session ? { session } : undefined
+      );
+      if (!deleted) {
+        return { notFound: true };
+      }
+
+      const synced = await recalculateExpenseTotals(
+        deleted.expenseId,
+        req.familyId,
+        session
+      );
+      return { deleted, synced };
+    });
+
+    if (outcome.notFound) {
       return res.status(404).json({ message: 'Transaction not found.' });
     }
-
-    const synced = await recalculateExpenseTotals(deleted.expenseId);
 
     res.status(200).json({
       message: 'Transaction deleted successfully.',
       id: transactionId,
-      expense: synced
+      expense: outcome.synced
         ? {
-            ...synced.expense.toObject(),
-            transactionCount: synced.transactionCount,
+            ...outcome.synced.expense.toObject(),
+            transactionCount: outcome.synced.transactionCount,
           }
         : null,
     });

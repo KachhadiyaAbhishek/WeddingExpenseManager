@@ -93,8 +93,8 @@ export default function PaymentSummary({ dashboard, loading }) {
       </div>
 
       {/* Divider */}
-      <div className="border-t border-[#F0ECE4] pt-5 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6 text-center sm:text-left">
-        <div>
+      <div className="border-t border-[#F0ECE4] pt-5 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
+        <div className="text-center sm:text-left">
           <p className="text-[11px] font-medium tracking-[0.06em] uppercase text-[#736B68]">
             TOTAL AMOUNT
           </p>
@@ -103,7 +103,7 @@ export default function PaymentSummary({ dashboard, loading }) {
           </p>
         </div>
 
-        <div>
+        <div className="text-center">
           <p className="text-[11px] font-medium tracking-[0.06em] uppercase text-[#736B68]">
             TOTAL ADVANCE
           </p>
@@ -112,7 +112,7 @@ export default function PaymentSummary({ dashboard, loading }) {
           </p>
         </div>
 
-        <div>
+        <div className="text-center sm:text-right">
           <p className="text-[11px] font-medium tracking-[0.06em] uppercase text-[#736B68]">
             TOTAL DUE
           </p>

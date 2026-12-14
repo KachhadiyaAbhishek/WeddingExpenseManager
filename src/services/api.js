@@ -1,5 +1,6 @@
 async function request(url, options = {}) {
   const response = await fetch(url, {
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...(options.headers || {}),
@@ -10,14 +11,106 @@ async function request(url, options = {}) {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    const message =
-      data?.message || `Request failed with status ${response.status}`;
-    throw new Error(message);
+    const err = new Error(
+      data?.message || `Request failed with status ${response.status}`
+    );
+    err.status = response.status;
+    throw err;
   }
 
   return data;
 }
 
+// Authentication & Account
+export function fetchMe() {
+  return request('/api/auth/me');
+}
+
+export function registerFamily(payload) {
+  return request('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginFamily(payload) {
+  return request('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function logoutFamily() {
+  return request('/api/auth/logout', {
+    method: 'POST',
+  });
+}
+
+export function changePassword(payload) {
+  return request('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function sendDeleteAccountOtp(currentPassword) {
+  return request('/api/auth/delete-account/send-otp', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword }),
+  });
+}
+
+export function confirmDeleteAccount({ currentPassword, otp }) {
+  return request('/api/auth/delete-account/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, otp }),
+  });
+}
+
+export function sendForgotPasswordOtp(recoveryEmail) {
+  return request('/api/auth/forgot-password/send-otp', {
+    method: 'POST',
+    body: JSON.stringify({ recoveryEmail }),
+  });
+}
+
+export function verifyForgotPasswordOtp({ recoveryEmail, otp }) {
+  return request('/api/auth/forgot-password/verify-otp', {
+    method: 'POST',
+    body: JSON.stringify({ recoveryEmail, otp }),
+  });
+}
+
+export function resetForgotPassword(payload) {
+  return request('/api/auth/forgot-password/reset-password', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+// Invitations
+export function validateInviteToken(token) {
+  return request(`/api/invitations/validate/${encodeURIComponent(token)}`);
+}
+
+export function fetchInvitations() {
+  return request('/api/invitations');
+}
+
+export function createInvitation(label = 'WhatsApp Family Invite') {
+  return request('/api/invitations', {
+    method: 'POST',
+    body: JSON.stringify({ label }),
+  });
+}
+
+export function revokeInvitation(id) {
+  return request(`/api/invitations/${id}/revoke`, {
+    method: 'POST',
+  });
+}
+
+// Dashboard & Expenses
 export function fetchDashboard() {
   return request('/api/dashboard');
 }
@@ -50,6 +143,7 @@ export function deleteExpense(id) {
   });
 }
 
+// Transactions & Settlement
 export function fetchExpenseTransactions(expenseId) {
   return request(`/api/expenses/${expenseId}/transactions`);
 }

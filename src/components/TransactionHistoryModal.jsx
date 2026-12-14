@@ -157,7 +157,7 @@ export default function TransactionHistoryModal({
 
         {/* Selected Transaction Detail View */}
         {viewingTx && (
-          <div className="mx-4 sm:mx-7 mt-4 rounded-xl border border-[#E8E2D8] bg-[#FCFBF8] p-3.5 text-xs sm:text-sm">
+          <div className="mx-4 sm:mx-7 my-4 rounded-xl border border-[#E8E2D8] bg-[#FCFBF8] p-3.5 text-xs sm:text-sm">
             <div className="flex items-center justify-between gap-2 mb-2">
               <span className="font-semibold text-[#822940] uppercase tracking-wider text-[11px]">
                 Transaction Details
@@ -205,9 +205,71 @@ export default function TransactionHistoryModal({
           </div>
         )}
 
-        {/* Transactions Table */}
-        <div className="max-h-[55vh] overflow-auto">
-          <table className="w-full min-w-[600px] text-left border-collapse">
+        {/* Transactions List (Mobile Cards) */}
+        <div className="sm:hidden max-h-[52vh] overflow-y-auto divide-y divide-[#F2EEE6]">
+          {loading ? (
+            <p className="py-10 text-center text-xs text-[#736B68]">
+              Loading transaction history...
+            </p>
+          ) : transactions.length === 0 ? (
+            <p className="py-10 text-center text-xs text-[#736B68]">
+              No payment transactions recorded yet.
+            </p>
+          ) : (
+            transactions.map((tx) => (
+              <div key={tx._id} className="p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-[#1E7A50] tabular-nums">
+                      {formatAmount(tx.amount)}
+                    </p>
+                    <p className="text-xs text-[#6A615E]">
+                      {formatDate(tx.date)} · {tx.paidBy || '-'}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#F4EFE4] text-[#5C524B]">
+                    {tx.paymentMethod}
+                  </span>
+                </div>
+                {tx.notes && (
+                  <p className="text-xs text-[#6A615E]">{tx.notes}</p>
+                )}
+                <div className="flex items-center justify-end gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setViewingTx((prev) => (prev?._id === tx._id ? null : tx))
+                    }
+                    aria-label="View transaction"
+                    className="p-1.5 rounded-md text-[#7D7470] hover:text-[#822940] hover:bg-[#FAF3F5] cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEditTransaction(tx)}
+                    aria-label="Edit transaction"
+                    className="p-1.5 rounded-md text-[#7D7470] hover:text-[#261F20] hover:bg-[#F4EFE4] cursor-pointer"
+                  >
+                    <Pencil className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteTransaction(tx)}
+                    aria-label="Delete transaction"
+                    className="p-1.5 rounded-md text-[#D96B66] hover:text-[#B83B35] hover:bg-[#FDECEC] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Transactions Table (Desktop/Tablet) */}
+        <div className="hidden sm:block max-h-[55vh] overflow-auto">
+          <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#F6F2E9] border-b border-[#ECE6DA] text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5C524B]">
                 <th className="py-3 pl-4 sm:pl-7 pr-3 whitespace-nowrap">DATE</th>

@@ -1,11 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Plus, Search, AlertCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Plus,
+  Search,
+  Settings,
+  Share2,
+} from 'lucide-react';
 import PaymentSummary from './components/PaymentSummary';
 import ExpenseTable from './components/ExpenseTable';
 import ExpenseModal from './components/ExpenseModal';
 import DeleteConfirmModal from './components/DeleteConfirmModal';
 import TransactionHistoryModal from './components/TransactionHistoryModal';
 import TransactionModal from './components/TransactionModal';
+import AuthScreen from './components/AuthScreen';
+import FamilyInvitationModal from './components/FamilyInvitationModal';
+import AccountSettingsModal from './components/AccountSettingsModal';
+import ChangePasswordModal from './components/ChangePasswordModal';
+import DeleteAccountModal from './components/DeleteAccountModal';
 import {
   addExpenseTransaction,
   createExpense,
@@ -14,6 +26,8 @@ import {
   fetchDashboard,
   fetchExpenses,
   fetchExpenseTransactions,
+  fetchMe,
+  logoutFamily,
   settleExpenseFullPayment,
   updateExpense,
   updateTransaction,
@@ -26,16 +40,32 @@ const FILTERS = [
   { key: 'settled', label: 'Settled' },
 ];
 
+const EMPTY_DASHBOARD = {
+  totalAmount: 0,
+  totalPaid: 0,
+  totalDue: 0,
+  paymentPercentage: 0,
+  duePercentage: 0,
+  vendorCount: 0,
+};
+
+function getInviteTokenFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('invite') || '';
+  } catch {
+    return '';
+  }
+}
+
 export default function App() {
+  const [family, setFamily] = useState(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [sessionNotice, setSessionNotice] = useState('');
+  const [inviteToken, setInviteToken] = useState(getInviteTokenFromUrl);
+
   const [expenses, setExpenses] = useState([]);
-  const [dashboard, setDashboard] = useState({
-    totalAmount: 0,
-    totalPaid: 0,
-    totalDue: 0,
-    paymentPercentage: 0,
-    duePercentage: 0,
-    vendorCount: 0,
-  });
+  const [dashboard, setDashboard] = useState(EMPTY_DASHBOARD);
 
   const [search, setSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
@@ -44,6 +74,12 @@ export default function App() {
   const [loadingDashboard, setLoadingDashboard] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+
+  // Family Account & Invitation modals
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [changePwModalOpen, setChangePwModalOpen] = useState(false);
+  const [deleteAccModalOpen, setDeleteAccModalOpen] = useState(false);
 
   // Expense Add / Edit / Delete
   const [modalOpen, setModalOpen] = useState(false);
@@ -65,62 +101,150 @@ export default function App() {
   const [deletingTx, setDeletingTx] = useState(null);
   const [isDeletingTx, setIsDeletingTx] = useState(false);
 
+  const resetClientSessionState = useCallback((notice = '') => {
+    setFamily(null);
+    setExpenses([]);
+    setDashboard(EMPTY_DASHBOARD);
+    setSearch('');
+    setActiveFilter('all');
+    setModalOpen(false);
+    setHistoryOpen(false);
+    setTxModalOpen(false);
+    setInviteModalOpen(false);
+    setAccountModalOpen(false);
+    setChangePwModalOpen(false);
+    setDeleteAccModalOpen(false);
+    setDeletingExpense(null);
+    setDeletingTx(null);
+    setErrorMessage('');
+    setSuccessMessage('');
+    if (notice) setSessionNotice(notice);
+  }, []);
+
+  const handleApiError = useCallback(
+    (err, fallback) => {
+      if (err?.status === 401) {
+        resetClientSessionState(
+          'Your session expired or was signed out. Please sign in again.'
+        );
+        return;
+      }
+      setErrorMessage(err?.message || fallback);
+    },
+    [resetClientSessionState]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchMe()
+      .then((data) => {
+        if (!cancelled && data?.authenticated) {
+          setFamily(data.family);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFamily(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingAuth(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const loadDashboard = useCallback(async () => {
+    if (!family) return;
     setLoadingDashboard(true);
     try {
       const data = await fetchDashboard();
       setDashboard(data);
     } catch (err) {
-      setErrorMessage(err.message || 'Unable to load dashboard summary.');
+      handleApiError(err, 'Unable to load dashboard summary.');
     } finally {
       setLoadingDashboard(false);
     }
-  }, []);
+  }, [family, handleApiError]);
 
-  const loadExpenses = useCallback(async (searchValue, filterValue) => {
-    setLoadingExpenses(true);
-    try {
-      const data = await fetchExpenses({
-        search: searchValue,
-        filter: filterValue,
-      });
-      setExpenses(data.expenses || []);
-    } catch (err) {
-      setErrorMessage(err.message || 'Unable to load expenses.');
-    } finally {
-      setLoadingExpenses(false);
-    }
-  }, []);
+  const loadExpenses = useCallback(
+    async (searchValue, filterValue) => {
+      if (!family) return;
+      setLoadingExpenses(true);
+      try {
+        const data = await fetchExpenses({
+          search: searchValue,
+          filter: filterValue,
+        });
+        setExpenses(data.expenses || []);
+      } catch (err) {
+        handleApiError(err, 'Unable to load expenses.');
+      } finally {
+        setLoadingExpenses(false);
+      }
+    },
+    [family, handleApiError]
+  );
 
-  const loadTransactionHistory = useCallback(async (expenseId) => {
-    setLoadingHistory(true);
-    try {
-      const data = await fetchExpenseTransactions(expenseId);
-      setHistoryExpense(data.expense);
-      setHistoryTransactions(data.transactions || []);
-    } catch (err) {
-      setErrorMessage(err.message || 'Unable to load transaction history.');
-    } finally {
-      setLoadingHistory(false);
-    }
-  }, []);
+  const loadTransactionHistory = useCallback(
+    async (expenseId) => {
+      setLoadingHistory(true);
+      try {
+        const data = await fetchExpenseTransactions(expenseId);
+        setHistoryExpense(data.expense);
+        setHistoryTransactions(data.transactions || []);
+      } catch (err) {
+        handleApiError(err, 'Unable to load transaction history.');
+      } finally {
+        setLoadingHistory(false);
+      }
+    },
+    [handleApiError]
+  );
 
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+    if (family) {
+      loadDashboard();
+    }
+  }, [family, loadDashboard]);
 
   useEffect(() => {
+    if (!family) return;
     const timer = setTimeout(() => {
       loadExpenses(search, activeFilter);
     }, 150);
     return () => clearTimeout(timer);
-  }, [search, activeFilter, loadExpenses]);
+  }, [family, search, activeFilter, loadExpenses]);
 
   useEffect(() => {
     if (!successMessage) return;
     const timer = setTimeout(() => setSuccessMessage(''), 4000);
     return () => clearTimeout(timer);
   }, [successMessage]);
+
+  function handleAuthenticated(authenticatedFamily) {
+    setSessionNotice('');
+    setFamily(authenticatedFamily);
+    if (inviteToken) {
+      setInviteToken('');
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('invite');
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // ignore history API errors
+      }
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await logoutFamily();
+    } catch {
+      // Clear local state regardless
+    }
+    resetClientSessionState('You have been signed out.');
+  }
 
   function openAddModal() {
     setEditingExpense(null);
@@ -170,7 +294,7 @@ export default function App() {
       setSuccessMessage('Expense deleted successfully.');
       await Promise.all([loadDashboard(), loadExpenses(search, activeFilter)]);
     } catch (err) {
-      setErrorMessage(err.message || 'Failed to delete expense.');
+      handleApiError(err, 'Failed to delete expense.');
     } finally {
       setIsDeletingExpense(false);
     }
@@ -241,34 +365,93 @@ export default function App() {
       setSuccessMessage('Transaction deleted successfully.');
       await refreshAllData(expenseId);
     } catch (err) {
-      setErrorMessage(err.message || 'Failed to delete transaction.');
+      handleApiError(err, 'Failed to delete transaction.');
     } finally {
       setIsDeletingTx(false);
     }
   }
 
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F4] flex items-center justify-center px-4">
+        <div className="text-center space-y-2">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#8A2D46]">
+            VIVAHBOOK
+          </p>
+          <p className="text-sm text-[#6A615E]">Loading your family ledger...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!family) {
+    return (
+      <AuthScreen
+        inviteToken={inviteToken}
+        sessionNotice={sessionNotice}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#FAF8F4] text-[#261F20]">
-      <main className="max-w-[1260px] mx-auto px-4 sm:px-8 py-8 sm:py-10 space-y-6">
+      <main className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-5 sm:space-y-6">
         {/* Dashboard Header */}
-        <header className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.12em] sm:tracking-[0.14em] text-[#8A2D46]">
-              WEDDING BUDGET &amp; VENDOR LEDGER
-            </p>
-            <h1 className="mt-1 font-display text-[22px] sm:text-[34px] leading-tight font-bold text-[#261F20]">
-              VivahBook
-            </h1>
+        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start justify-between gap-3 min-w-0">
+            <div className="min-w-0">
+              <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.12em] sm:tracking-[0.14em] text-[#8A2D46]">
+                WEDDING BUDGET &amp; VENDOR LEDGER
+              </p>
+              <div className="flex items-center gap-2.5 flex-wrap mt-1">
+                <h1 className="font-display text-[22px] sm:text-[34px] leading-tight font-bold text-[#261F20]">
+                  VivahBook
+                </h1>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#F4EFE4] text-[#7A6E58] border border-[#E8E2D8]">
+                  {family.familyName}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="sm:hidden inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#822940] hover:bg-[#6E2135] px-3 py-2 text-xs font-medium text-white shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.25} />
+              <span>Add Expense</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-[#822940] hover:bg-[#6E2135] px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium text-white shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" strokeWidth={2.25} />
-            <span>Add Expense</span>
-          </button>
+          <div className="flex items-center gap-2 flex-wrap sm:shrink-0">
+            <button
+              type="button"
+              onClick={() => setInviteModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DDD5] bg-white hover:bg-[#F4EFE4] px-3 py-2 text-xs sm:text-sm font-medium text-[#261F20] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#822940]" />
+              <span>Invite Family</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAccountModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2DDD5] bg-white hover:bg-[#F4EFE4] px-3 py-2 text-xs sm:text-sm font-medium text-[#261F20] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Settings className="w-3.5 h-3.5 text-[#5C524B]" />
+              <span>Account</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="hidden sm:inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#822940] hover:bg-[#6E2135] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.25} />
+              <span>Add Expense</span>
+            </button>
+          </div>
         </header>
 
         {/* Feedback Banners */}
@@ -305,7 +488,7 @@ export default function App() {
         <PaymentSummary dashboard={dashboard} loading={loadingDashboard} />
 
         {/* Search and Filter Controls */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="relative w-full sm:max-w-[300px]">
             <Search className="w-4 h-4 text-[#9A918B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -357,6 +540,39 @@ export default function App() {
           filterKey={`${search}|${activeFilter}`}
         />
       </main>
+
+      {/* Family Invitation Modal */}
+      <FamilyInvitationModal
+        isOpen={inviteModalOpen}
+        family={family}
+        onClose={() => setInviteModalOpen(false)}
+      />
+
+      {/* Family Account Settings Modal */}
+      <AccountSettingsModal
+        isOpen={accountModalOpen}
+        family={family}
+        onClose={() => setAccountModalOpen(false)}
+        onOpenChangePassword={() => setChangePwModalOpen(true)}
+        onOpenInvite={() => setInviteModalOpen(true)}
+        onOpenDeleteAccount={() => setDeleteAccModalOpen(true)}
+        onLogout={handleLogout}
+      />
+
+      {/* Change Password Popup Modal */}
+      <ChangePasswordModal
+        isOpen={changePwModalOpen}
+        onClose={() => setChangePwModalOpen(false)}
+        onSuccess={(msg) => setSuccessMessage(msg)}
+      />
+
+      {/* Permanent Delete Account Modal */}
+      <DeleteAccountModal
+        isOpen={deleteAccModalOpen}
+        family={family}
+        onClose={() => setDeleteAccModalOpen(false)}
+        onAccountDeleted={(msg) => resetClientSessionState(msg)}
+      />
 
       {/* Add / Edit Expense Modal */}
       <ExpenseModal

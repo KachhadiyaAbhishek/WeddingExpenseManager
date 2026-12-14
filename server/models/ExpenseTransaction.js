@@ -3,6 +3,12 @@ import { PAYMENT_METHODS } from './Expense.js';
 
 const expenseTransactionSchema = new mongoose.Schema(
   {
+    familyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Family',
+      required: [true, 'Family ID is required'],
+      index: true,
+    },
     expenseId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Expense',
@@ -59,6 +65,8 @@ const expenseTransactionSchema = new mongoose.Schema(
     collection: 'expense_transactions',
   }
 );
+
+expenseTransactionSchema.index({ familyId: 1, expenseId: 1, date: -1, createdAt: -1 });
 
 expenseTransactionSchema.pre('validate', function normalizeTransaction(next) {
   if (!this.paidBy || !this.paidBy.trim()) {
